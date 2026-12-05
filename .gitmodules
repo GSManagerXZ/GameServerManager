@@ -1,0 +1,6 @@
+[submodule "GSM-agent"]
+	path = GSM-agent
+	url = ../GSM-agent.git
+[submodule "GSM-panel"]
+	path = GSM-panel
+	url = ../GSM-panel.git
