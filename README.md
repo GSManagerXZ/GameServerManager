@@ -8,6 +8,7 @@ GSManager 以节点为单位管理游戏服务器。一个 `GSM-panel` 可以连
 
 | 要做的事 | 入口 |
 | --- | --- |
+| 核对本次发布、双平台递归检出和清理结果 | [R0 仓库验收记录](docs/r0-verification.md) |
 | 接手开发，明确哪些事不能擅自做 | [项目规则](AGENTS.md) |
 | 了解 MCSManager 对照点、组件职责和开发顺序 | [项目路线图](docs/roadmap.md) |
 | 开始第一轮：Rust + Rutis 插件宿主 | [R1 开发任务与验收](docs/round-01-agent.md) |
