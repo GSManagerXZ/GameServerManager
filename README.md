@@ -4,24 +4,18 @@ GSManager 以节点为单位管理游戏服务器。一个 `GSM-panel` 可以连
 
 **当前交付：仓库初始化、项目规则和开发任务书。** 这不是软件发行版，尚无可运行的 Agent、调试客户端、Windows 安装包或 Linux 安装脚本。
 
-## 从哪里开始
+## 给开发模型的唯一文档
 
-| 要做的事 | 入口 |
-| --- | --- |
-| 核对本次发布、双平台递归检出和清理结果 | [R0 仓库验收记录](docs/r0-verification.md) |
-| 接手开发，明确哪些事不能擅自做 | [项目规则](AGENTS.md) |
-| 了解 MCSManager 对照点、组件职责和开发顺序 | [项目路线图](docs/roadmap.md) |
-| 开始第一轮：Rust + Rutis 插件宿主 | [R1 开发任务与验收](docs/round-01-agent.md) |
-| 与宿主并行开发可供真人使用的测试工具 | [临时客户端：高级模式与标准模式](docs/dev-client.md) |
-| 框架交付后制作唯一安装和管理入口 | [R2 交互式安装器任务书](docs/installer.md) |
-| 为后续一个具体功能立项 | [功能任务模板](docs/task-template.md) |
+**[GSM-agent 开发文档](GSM-agent/docs/development.md)** 是唯一任务入口。每轮的范围、步骤、应交付的产物和验收条件都在同一份文件中；所需约束由它链接。后续轮次更新该文件，不建立平行入口。
+
+主仓保留[项目规则](AGENTS.md)、[整体路线图](docs/roadmap.md)和 [R0 仓库验收记录](docs/r0-verification.md)，供查阅，不用于单独派发开发任务。
 
 ## 仓库
 
 | 仓库 | 所有权 |
 | --- | --- |
-| [GSManager4](https://github.com/GSManagerXZ/GSManager4) | 规则、功能设计、验收记录和两个组件的精确版本 |
-| [GSM-agent](https://github.com/GSManagerXZ/GSM-agent) | Rust 节点、插件 SDK 与插件；开发期间也存放临时客户端和统一安装工具的实现 |
+| [GSManager4](https://github.com/GSManagerXZ/GSManager4) | 跨组件规则、路线图、仓库验收记录和两个组件的精确版本；不另存 Agent 开发任务 |
+| [GSM-agent](https://github.com/GSManagerXZ/GSM-agent) | Agent 开发文档与约束、Rust 节点、插件 SDK 与插件，以及开发期客户端和统一安装工具 |
 | [GSM-panel](https://github.com/GSManagerXZ/GSM-panel) | 正式面板占位；本期不建面板工程，不把调试客户端放在这里 |
 
 两个组件是 Git 子模块，不是复制进主仓的源码目录。开发者需要能读取三个仓库。新检出：
