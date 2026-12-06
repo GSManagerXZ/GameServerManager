@@ -22,6 +22,22 @@ import { zipToolsManager } from '../utils/zipToolsManager.js'
 
 const execAsync = promisify(exec)
 
+// 将文件流写入响应。读取失败（权限、文件被删除等）时必须处理 'error'，
+// 否则会成为未捕获异常并导致整个服务进程退出。
+const pipeFileToResponse = (stream: NodeJS.ReadableStream & { destroy(): void }, res: Response): void => {
+  stream.on('error', (error: Error) => {
+    if (res.headersSent) {
+      res.destroy(error)
+      return
+    }
+    res.removeHeader('Content-Length')
+    res.removeHeader('Content-Disposition')
+    res.status(500).json({ status: 'error', message: error.message })
+  })
+  res.on('close', () => stream.destroy())
+  stream.pipe(res)
+}
+
 const router = Router()
 
 // 处理中文文件名编码的工具函数
@@ -478,8 +494,7 @@ router.get('/read', authenticateToken, async (req: Request, res: Response) => {
     res.setHeader('Content-Length', stats.size.toString())
 
     // 创建文件流并 pipe 到响应
-    const stream = createReadStream(fixedFilePath)
-    stream.pipe(res)
+    pipeFileToResponse(createReadStream(fixedFilePath), res)
   } catch (error: any) {
     if (error.code === 'ENOENT') {
       return res.status(404).json({ status: 'error', message: '文件未找到' })
@@ -1280,8 +1295,7 @@ router.get('/download', authenticateTokenFlexible, async (req: Request, res: Res
     res.setHeader('Content-Type', 'application/octet-stream')
     res.setHeader('Content-Length', stats.size.toString())
 
-    const fileStream = createReadStream(fixedFilePath)
-    fileStream.pipe(res)
+    pipeFileToResponse(createReadStream(fixedFilePath), res)
   } catch (error: any) {
     res.status(500).json({
       status: 'error',
