@@ -2,11 +2,11 @@
 
 GSManager 以节点为单位管理游戏服务器。一个 `GSM-panel` 可以连接多个 `GSM-agent`；面板决定谁能做什么，节点执行收到的请求。当前只规划和开发 Agent，正式面板没有开发排期。
 
-**当前交付：仓库初始化、项目规则和开发任务书。** 这不是软件发行版，尚无可运行的 Agent、调试客户端、Windows 安装包或 Linux 安装脚本。
+Agent 组件已有可运行的框架、插件、调试客户端和离线安装入口。原生 PTY 已完成 Windows/Linux x86_64 候选包验收。下一轮规划普通原生进程、按实例选用 PTY 及 Linux Docker 启动，随后进入文件管理。实际可用能力取决于节点安装的组件版本，详见[统一使用文档](GSM-agent/docs/usage.md)。
 
 ## 给开发模型的唯一文档
 
-**[GSM-agent 开发文档](GSM-agent/docs/development.md)** 是唯一任务入口。每轮的范围、步骤、应交付的产物和验收条件都在同一份文件中；所需约束由它链接。后续轮次更新该文件，不建立平行入口。
+**[GSM-agent 开发文档](GSM-agent/docs/development.md)** 是唯一任务入口。每轮的范围、步骤、应交付的产物和验收条件都在同一份文件中；所需约束由它链接。换轮原地替换上一轮的任务正文，不留旧任务副本。开发完成只更新[统一使用文档](GSM-agent/docs/usage.md)，不另写阶段教程或总结。
 
 主仓保留[项目规则](AGENTS.md)、[整体路线图](docs/roadmap.md)和 [R0 仓库验收记录](docs/r0-verification.md)，供查阅，不用于单独派发开发任务。
 
