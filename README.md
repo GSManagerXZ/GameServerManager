@@ -2,6 +2,8 @@
 
 # ![logo3](https://github.com/user-attachments/assets/8d1a37bd-5955-4dc2-b314-aecb04f985dc)
 
+## 注意：项目即将迭代4.0版本，目前3.0即将进入归档，贡献者可以加入QQ群联系群主报名4.0开发。目前3.0存在多处安全问题，请勿暴露在公网！
+
 **新一代游戏服务器管理平台 - 让游戏服务器的部署、管理和维护变得简单高效**
 
 [![GitHub Stars](https://badgen.net/github/stars/GSManagerXZ/GameServerManager)](https://github.com/GSManagerXZ/GameServerManager/stargazers)
