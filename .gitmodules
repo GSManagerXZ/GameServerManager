@@ -4,3 +4,9 @@
 [submodule "GSM-panel"]
 	path = GSM-panel
 	url = ../GSM-panel.git
+[submodule "GSM-Docs"]
+	path = GSM-Docs
+	url = ../GSM-Docs.git
+[submodule "Game_container"]
+	path = Game_container
+	url = ../Game_container.git
