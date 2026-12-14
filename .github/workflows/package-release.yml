@@ -28,10 +28,40 @@ jobs:
     env:
       GSM_RELEASE_PUBLIC_KEY_HEX: ${{ vars.GSM_RELEASE_PUBLIC_KEY_HEX }}
     steps:
-      - name: 检出主仓及锁定的子模块
+      - name: 检出主仓
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          submodules: recursive
+          persist-credentials: false
+
+      - name: 读取本次构建锁定的组件提交
+        id: components
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          foreach ($name in 'agent', 'panel') {
+            $component = "GSM-$name"
+            $entry = git ls-tree HEAD -- $component
+            if ($entry -cnotmatch '^160000 commit ([0-9a-f]{40})\tGSM-(agent|panel)$') {
+              throw "主仓未锁定有效的 $component 组件提交。"
+            }
+            "$name=$($Matches[1])" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: 检出锁定的 Agent
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: GSManagerXZ/GSM-agent
+          ref: ${{ steps.components.outputs.agent }}
+          path: GSM-agent
+          token: ${{ secrets.GSM_SUBMODULE_READ_TOKEN || github.token }}
+          persist-credentials: false
+
+      - name: 检出锁定的 Panel
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: GSManagerXZ/GSM-panel
+          ref: ${{ steps.components.outputs.panel }}
+          path: GSM-panel
           token: ${{ secrets.GSM_SUBMODULE_READ_TOKEN || github.token }}
           persist-credentials: false
 
