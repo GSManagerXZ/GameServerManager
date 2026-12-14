@@ -1,6 +1,10 @@
 # GSManager 4.0
 
-GSManager 以节点为单位管理游戏服务器。一个 `GSM-panel` 可以连接多个 `GSM-agent`；面板决定谁能做什么，节点执行收到的请求。Agent 已有独立框架、插件、调试客户端和离线安装入口，实际能力与验收状态见 [Agent 使用文档](GSM-agent/docs/usage.md)。正式面板进入首轮框架与统一部署规划，尚未实施。
+GSManager 以节点为单位管理游戏服务器。一个 `GSM-panel` 可以连接多个 `GSM-agent`；面板决定谁能做什么，节点执行收到的请求。实际能力、安装方式与验收状态见 [Agent 使用文档](GSM-agent/docs/usage.md)和 [Panel 使用文档](GSM-panel/docs/usage.md)。
+
+## 下载与发布
+
+从 [GitHub Releases](https://github.com/GSManagerXZ/GSManager4/releases) 下载正式离线安装包和独立插件包。手动构建从 [GitHub Actions](https://github.com/GSManagerXZ/GSManager4/actions/workflows/package-release.yml) 的运行记录下载。首次配置签名、发布及安装方法见 [GitHub 构建与发布](docs/release.md)。
 
 ## 开发入口
 

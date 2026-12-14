@@ -1,0 +1,139 @@
+name: 打包 GSManager 4
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: 打包 ${{ matrix.platform }} x86_64
+    runs-on: ${{ matrix.runner }}
+    environment: release-signing
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            runner: windows-2022
+            target: x86_64-pc-windows-msvc
+            exe: .exe
+          - platform: linux
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            exe: ''
+    env:
+      GSM_RELEASE_PUBLIC_KEY_HEX: ${{ vars.GSM_RELEASE_PUBLIC_KEY_HEX }}
+    steps:
+      - name: 检出主仓及锁定的子模块
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          submodules: recursive
+          token: ${{ secrets.GSM_SUBMODULE_READ_TOKEN || github.token }}
+          persist-credentials: false
+
+      - name: 配置 Go 与缓存
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: GSM-panel/go.mod
+          cache-dependency-path: |
+            GSM-panel/go.mod
+            GSM-panel/go.sum
+            GSM-agent/plugins/*/go.mod
+            GSM-agent/plugins/*/go.sum
+
+      - name: 配置 Node.js 与 npm 缓存
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: GSM-panel/web/package-lock.json
+
+      - name: 固定与面板锁文件兼容的 npm
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          # 新版 npm 会重新解析跨平台可选依赖的 peer 项；保留 npm ci，不改写锁文件。
+          $tools = Join-Path $env:RUNNER_TEMP 'gsm-npm'
+          npm install --prefix $tools --no-save --no-package-lock --ignore-scripts --no-audit --no-fund npm@11.6.1
+          (Join-Path $tools 'node_modules/.bin') >> $env:GITHUB_PATH
+
+      - name: 配置 Rust 1.94
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup toolchain install 1.94.0 --profile minimal
+          'RUSTUP_TOOLCHAIN=1.94.0' >> $env:GITHUB_ENV
+
+      - name: 配置 Linux 静态文件执行器工具链
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          rustup target add x86_64-unknown-linux-musl
+          echo 'CC_x86_64_unknown_linux_musl=musl-gcc' >> "$GITHUB_ENV"
+          echo 'CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc' >> "$GITHUB_ENV"
+
+      - name: 恢复 Cargo 缓存
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: GSM-agent -> target
+
+      - name: 构建 Agent、Panel 和本平台全部插件
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:GSM_RELEASE_PUBLIC_KEY_HEX -cnotmatch '\A[a-fA-F0-9]{64}\z') {
+            throw '缺少有效的发行公钥：请在 release-signing 环境配置 GSM_RELEASE_PUBLIC_KEY_HEX 后重试。'
+          }
+          cargo build --manifest-path GSM-agent/Cargo.toml --locked --release --target ${{ matrix.target }} --package gsm-dev-run
+          & ./GSM-agent/target/${{ matrix.target }}/release/gsm-dev-run${{ matrix.exe }} `
+            --workspace ./GSM-agent --with-panel --package-only (Join-Path $env:RUNNER_TEMP 'gsm-build') both
+
+      - name: 生成并签名完整安装包与插件更新包
+        shell: pwsh
+        env:
+          GSM_RELEASE_SIGNING_KEY_BASE64: ${{ secrets.GSM_RELEASE_SIGNING_KEY_BASE64 }}
+        run: |
+          ./.github/scripts/package-assets.ps1 `
+            -Platform '${{ matrix.platform }}' `
+            -Signer './GSM-agent/target/${{ matrix.target }}/release/gsm-dev-run${{ matrix.exe }}' `
+            -BuildRoot (Join-Path $env:RUNNER_TEMP 'gsm-build') `
+            -OutputDirectory ./release-assets
+
+      - name: 保存可下载制品
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: gsmanager-${{ matrix.platform }}-x86_64
+          path: release-assets/*
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    name: 附加到 GitHub Release
+    if: github.event_name == 'release'
+    needs: package
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: 下载双平台制品
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: gsmanager-*-x86_64
+          path: release-assets
+          merge-multiple: true
+
+      - name: 核对摘要并上传到当前 Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          cd release-assets
+          sha256sum --check SHA256SUMS-windows-x86_64.txt SHA256SUMS-linux-x86_64.txt
+          gh release upload --repo "$GITHUB_REPOSITORY" -- "$RELEASE_TAG" ./*
