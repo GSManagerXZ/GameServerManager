@@ -1,31 +1,26 @@
-# GitHub 构建与发布
+# GSManager 4 构建与发布
 
-[主仓工作流](../.github/workflows/package-release.yml)按所选分支或 Release 标签**锁定的 Git 子模块提交**构建，不追踪子仓最新分支。合入工作流时请同时提交两个子模块指针：目前子仓已推送 Agent `8d761a8`、Panel `84dc34f`，分别包含发行签名所需的 Agent `2c7aaf6`、Panel `2fd28fc`。发布标签必须指向包含工作流和兼容子模块指针的主仓提交；标签不会改写包内各组件的版本。
+每次标签发布都为 Windows 和 Linux x86_64 构建一份**完整离线套件**，另同步发布同批的独立插件更新包。完整套件包含当前版本全部支持的插件，不要求补装错过的中间版本；安装器仍只应用本次选中的组件。独立插件包适用于明确知道要更新哪一项、且现有 Agent 和依赖兼容的场景。
+
+## 下载、升级及回退
+
+- RainS3 只提供一个当前版本。完整套件固定入口为 [Windows x86_64](https://public-files.cn-nb1.rains3.com/%E5%BC%80%E6%BA%90%E9%A1%B9%E7%9B%AE/GSManager4/latest/gsmanager-windows-x86_64.zip) 和 [Linux x86_64](https://public-files.cn-nb1.rains3.com/%E5%BC%80%E6%BA%90%E9%A1%B9%E7%9B%AE/GSManager4/latest/gsmanager-linux-x86_64.zip)。`latest/windows-x86_64/plugins/`、`latest/linux-x86_64/plugins/` 每个平台每个插件一个独立签名包，文件名不带发行版本。按[当前发布索引](https://public-files.cn-nb1.rains3.com/%E5%BC%80%E6%BA%90%E9%A1%B9%E7%9B%AE/GSManager4/latest/release.json)查标签、是否预发行、精确组件提交、插件实际版本、下载链接、大小和 SHA-256。`latest/RELEASE-NOTES.md` 说明当前更新和升级步骤。
+- 首次发布成功前这些链接不可用。预发行可以成为当前版本，版本号高于当前版才会替换；同一版本的正式版高于预发行。GitHub Release 保存各版本的更新说明，但其下载链接永远指向当前版本，不提供该历史版本的二进制。GitHub 仍将 RC 标记为预发行。
+- 完整套件只解开**下载的外层 ZIP**。保留同批内层签名包和安装入口在同一目录。Windows 双击 `gsm-setup.exe`，Linux 先执行 `sha256sum --check SHA256SUMS-linux-x86_64.txt`，再执行 `bash ./gsm-setup.sh`（按提示提供系统权限）。Linux 受管安装需 systemd，当前构建基线为 Ubuntu 22.04、glibc 2.35。内层 Windows 是 `.zip`、Linux 是 `.tar.gz`，不需要再解包。
+- 先备份面板数据与游戏存档，确认在途任务，再选「从离线包安装 / 更新组件」，勾选要更新的已装面板、Agent 或插件，不必逐个下载插件包。原有插件启用状态与配置按正常更新规则保留。仅更新插件时，使用同平台的签名单包与同批安装入口，或在允许网页升级的部署中按「设置 → 升级/安装插件」上传；标准部署仍只允许使用包含兼容核心的离线覆盖。Linux `file.manager` 单包含静态特权执行器，现有远程特权授权和精确包摘要要求不变。
+- 更新前留存正在使用的兼容套件；不会在 RainS3 留旧包。回退时用自己留存的该批安装入口和签名包选择回退目标。不卸载或手工删除现有服务、配置和存档；如果旧版不兼容数据库或运行状态，按该次发行说明恢复备份或先处理依赖。
 
 ## 首次配置
 
-1. 在主仓 **Settings → Environments** 创建 `release-signing`，只允许可信的默认分支和受保护的发行标签使用，按团队权限设置审批。手动构建也会用正式签名身份，不要给任意分支开放该环境。
-2. 为该环境配置变量 `GSM_RELEASE_PUBLIC_KEY_HEX`：现有所有者 Ed25519 原始公钥，64 位十六进制，即 `trust.hex` 中的一行。环境 Secret `GSM_RELEASE_SIGNING_KEY_BASE64` 是**同一所有者**的 PKCS#8 DER 私钥文件经 Base64 编码后的单行文本。Base64 不是加密；只在可信电脑编码并录入该 Secret，不用新的密钥替换既有节点信任的身份，不把私钥放进源码、日志或附件。工作流只把私钥提供给签名步骤，错误密钥不会产出可发布制品。
-3. 若组件仓库未公开，在同一环境配置可读取主仓与两个子仓的 `GSM_SUBMODULE_READ_TOKEN`（对这三个仓库的 `Contents: Read-only` 即可）；默认工作流令牌通常读不到其他私有仓库。Release 上传只用主仓内置令牌，构建任务没有写发布的权限。
+1. 在主仓设置 `release-signing`：保留 `main` 的 Branch 规则，增加受信标签的 Tag 规则（首发建议精确匹配 `v4.0.0-rc.1`；后续按发布计划放行）。变量 `GSM_RELEASE_PUBLIC_KEY_HEX` 是现有所有者 Ed25519 原始公钥（64 位十六进制）；Secret `GSM_RELEASE_SIGNING_KEY_BASE64` 是同一所有者的 PKCS#8 DER 私钥的单行 Base64。Base64 不是加密，不能将其写入源码或日志。构建需要 `GSM_SUBMODULE_READ_TOKEN` 时，只授予读取相应私有仓库的权限。
+2. 设置 `release-publishing`：只允许受信发行标签，首发可同样精确匹配。添加 Environment secrets `GSM_S3_ACCESS_KEY_ID` 和 `GSM_S3_SECRET_ACCESS_KEY`，Environment variable `GSM_S3_REGION=rainyun`（[雨云 SDK 示例](https://www.rainyun.com/docs/products/ros/practice/nodejs)的 S3 签名区域，若控制台另有明确值以控制台为准）。为发布身份授予 `public-files` 桶下 `开源项目/GSManager4/latest/` 的对象读取、写入权限，不授予删除或其他项目前缀的权限。签名 `HEAD` 探测不存在的键必须返回 404 而不是 403；如果服务商要求授予列举权限，只授予为该发行前缀所需的权限，并实际复核响应。匿名端只需能下载发布对象。生产首发前在隔离测试前缀确认对象存储支持条件写入，尤其是拒绝已存在时的 `If-None-Match: *` 和 ETag 不匹配的 `If-Match`；不能用不带条件的覆盖代替。推送发行标签的权限只给负责发布的人，禁止移动和删除已发布标签。
+3. `GSManagerXZ/GSM-agent` 的**精确发行提交**须可匿名获取，且提供完整对应源码及构建材料；上传前后需维持可获取。只确认网页仓库名称或默认分支可见不够。公开发行前检查组件与第三方许可及随包声明，签名通过不代替许可核验。
+4. 如果桶启用了对象版本化，覆盖不会删除 S3 内部的非当前版本。若存储侧也只保留一份，请由桶管理员为发行前缀配置非当前版本生命周期；不要清理同桶的其他内容。插件退役或不再支持某平台时，发布前先按旧索引核对并定点清理相应公开对象；发布工作流不遍历或批量删除桶内容。
 
-## 触发与下载
+## 发起一次发行
 
-| 触发方式 | 从哪里下载 |
-| --- | --- |
-| 手动 | [Actions → 打包 GSManager 4](https://github.com/GSManagerXZ/GSManager4/actions/workflows/package-release.yml) → **Run workflow**。完成后在该次运行的 **Artifacts** 下载 `gsmanager-windows-x86_64` 或 `gsmanager-linux-x86_64`。需要登录并在仓库的制品保留期限内下载。 |
-| Release | 发布 Release 时运行（普通版、预发行版均可，草稿尚不运行）。两个平台全部构建、签名成功后，在该版的 **Assets** 下载；工作流不会创建或覆盖 Release。若仓库启用了不可变 Release，发布后不能追加资产；请改为在草稿阶段使用手动构建的制品，全部附加后再发布。 |
-
-首次安装从同一批次、同一平台取以下两件文件，放进同一个目录，**不解开内层安装归档**（从 Actions 下载时只解开外层 Artifacts ZIP）。
-
-| 平台 | 完整离线包 | 安装入口 |
-| --- | --- | --- |
-| Windows x86_64 | `gsmanager-windows-x86_64.zip` | 双击 `gsm-setup.exe` |
-| Linux x86_64 | `gsmanager-linux-x86_64.tar.gz` | `bash gsm-setup.sh`；使用 Ubuntu 22.04 构建基线（glibc 2.35），受管安装需要 systemd。 |
-
-安装器可以只装 Agent、只装 Panel 或两者一起装；完整包内含该平台支持的插件，不改变安装菜单默认勾选。另附 `gsm-plugin-<插件ID>-<版本>-<平台>-x86_64` 更新包（Windows `.zip`、Linux `.tar.gz`）。可上传到 Panel 的「设置 → 升级/安装插件」，也可与同批入口放在一起做本机离线更新。Linux 的 `file.manager` 包含配套的特权文件执行器；现有远程特权更新仍要求节点授权和预登记的精确包摘要，不因 CI 签名自动放开，可用本机安装入口更新。回退使用通过同一信任策略的上一兼容包，不需要卸载 Agent 或清理游戏数据。
-
-每个平台附一份 `SHA256SUMS-<平台>-x86_64.txt`。打包器会核对发行签名和归档载荷，并按构建清单核对独立插件包的覆盖范围；如缺插件、缺安装入口或签名失败，不会上传该平台制品。若 Release 上传中途失败，已上传资产不会被覆盖，可从同一次运行的 Artifacts 补传缺失文件。工作流缓存 Cargo 构建依赖、Go 模块及构建缓存和 npm 下载，不缓存私钥或已签制品。
-
-## 当前验证
-
-工作流通过 `actionlint`。在隔离构建目录使用临时测试密钥，为 Windows、Linux x86_64 各构建了一套 Agent/Panel 完整包及同批入口，并分别核验 10、11 个独立插件包和对应 SHA-256。Linux 文件管理包已核对两个组成组件及特权执行器的静态链接。没有联网部署、运行安装器或执行 GitHub Release 上传；正式制品由合入并配置签名环境后的 GitHub Actions 运行提供。
+1. 按[主仓发行规则](../AGENTS.md#四编译交付实测按需)确定上一成功发行的基线。对比主仓和所锁定组件的提交：`git log <上一标签>..<候选提交>`、`git diff --submodule=log <上一标签> <候选提交>`，再分别到组件仓检查旧新指针间的 `git log` 和文件差异。记录受影响插件 ID、平台、依赖、版本、退役以及升级注意事项。首次发行核实锁定版本的实际能力；预发行不得截断下一正式版的变更范围。
+2. 准备 UTF-8 中文发行说明，至少有 `## 本次更新` 和 `## 如何更新` 两节。列清用户可见变更、对应组件或插件、应更新的目标及平台；写明完整包覆盖步骤、插件单包适用条件、备份、是否重启及可行的回退方法。不能用自动生成的提交列表替代。与负责人核对范围、锁定提交、发布标签、制品，以及将自动触发的主仓「打包 GSManager 4」工作流。
+3. 将工作流及锁定指针先推到 `main`。获准后在该提交创建附注标签，保留说明的 Markdown 标题，例如 `git tag --annotate --cleanup=verbatim --file /path/to/release-notes.md v4.0.0-rc.1 <已确认提交>`，再 `git push origin refs/tags/v4.0.0-rc.1`。正式版标签格式为 `vMAJOR.MINOR.PATCH`，预发行用 `vMAJOR.MINOR.PATCH-rc.N`。不要预先创建 GitHub Release，也不要批量推送发布标签。
+4. 「打包 GSManager 4」校验标签、同批双平台制品和对应源码；通过后更新 RainS3 `latest/` 的完整套件及各平台独立包，公网核对制品后才更新发行索引并为已有标签创建 GitHub Release。手动运行 `main` 只在 Actions Artifacts 生成 `windows-x86_64`、`linux-x86_64`，不会上传 RainS3 或创建 Release。Git 标签不改写组件各自的版本。
+5. 核对公网实际下载的 SHA-256、当前发行索引及 GitHub Release。多个对象不能原子切换；更新中如果下载与索引摘要不符，不要安装，稍后重试。部分上传或 Release 失败时，先查原运行和线上各对象，再经批准重跑**失败任务**，复用该次已验的矩阵制品。上一批更新未完成时先对账补齐原批，不跳过它直接发布新标签。若重建造成同标签摘要不同，禁止覆盖；原制品遗失时由维护者核实已写对象后定点恢复，不能用不同内容冒充同一标签。旧运行补跑不得把最新版改回旧版。

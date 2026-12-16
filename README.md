@@ -19,14 +19,14 @@ GSManager 由两部分组成：**Panel** 是你在浏览器里打开的管理界
 
 ## 下载安装
 
-安装文件发布后，请从 [GitHub Releases](https://github.com/GSManagerXZ/GSManager4/releases) 对应版本的 **Assets** 下载。首次安装需要以下两件文件，不是页面里的 `Source code` 源码包。
+从 RainS3 下载当前发布版：[Windows x86_64](https://public-files.cn-nb1.rains3.com/%E5%BC%80%E6%BA%90%E9%A1%B9%E7%9B%AE/GSManager4/latest/gsmanager-windows-x86_64.zip) · [Linux x86_64](https://public-files.cn-nb1.rains3.com/%E5%BC%80%E6%BA%90%E9%A1%B9%E7%9B%AE/GSManager4/latest/gsmanager-linux-x86_64.zip)。每个平台只需下载一次；版本和 SHA-256 以[当前发布索引](https://public-files.cn-nb1.rains3.com/%E5%BC%80%E6%BA%90%E9%A1%B9%E7%9B%AE/GSManager4/latest/release.json)为准，该版本可能是预发行。历史更新说明见 [GitHub Releases](https://github.com/GSManagerXZ/GSManager4/releases)，不保留历史二进制。升级与回退见[构建与发布](docs/release.md#下载升级及回退)。
 
-| 平台 | 完整离线包 | 安装入口 |
+| 平台 | 外层下载套件内的签名离线包 | 同批安装入口 |
 | --- | --- | --- |
 | Windows x86_64 | `gsmanager-windows-x86_64.zip` | 双击 `gsm-setup.exe` |
 | Linux x86_64 | `gsmanager-linux-x86_64.tar.gz` | 在终端执行 `bash gsm-setup.sh`（受管安装需要 systemd） |
 
-把**同一次发布、同一平台**的完整离线包和安装入口放进同一个文件夹，**不用解压离线包**。运行安装入口，按提示选择要安装的组件。安装 GSManager 本身不需要 Git、编译工具或在线下载安装依赖；部署游戏或准备运行环境时，仍可能需要联网。
+**只解开下载的外层 ZIP**，把同一批次的内层签名离线包和安装入口保留在同一个文件夹，不再解开内层。运行安装入口，按提示选择要安装的组件。安装 GSManager 本身不需要 Git、编译工具或在线下载安装依赖；部署游戏或准备运行环境时，仍可能需要联网。
 
 ## 开始使用
 
@@ -35,7 +35,7 @@ GSManager 由两部分组成：**Panel** 是你在浏览器里打开的管理界
 3. **添加游戏服务器。** 在「游戏部署」选择受支持的游戏，或在实例管理中添加已有服务端。按页面提示准备所需的插件和运行环境，例如 Minecraft Java 所需的 Java 环境、Linux Steam 部署所需的 Docker。
 4. **启动并查看控制台。** 打开实例详情，点击启动。确认控制台显示游戏已启动后，玩家用**游戏服务器的地址和游戏端口**连接，而不是面板地址。
 
-更新时也可以使用同平台新包和配套安装入口，只选择需要更新的组件。建议先备份面板数据和游戏存档。面板对外提供访问时，建议使用 HTTPS。
+更新时也可以使用同平台新套件和配套安装入口，在同一个菜单选择需要更新的已装组件，无需按顺序补装中间版本的插件包。升级前备份面板数据和游戏存档，并核对该版本的兼容性说明。面板对外提供访问时，建议使用 HTTPS。
 
 ## 项目链接
 

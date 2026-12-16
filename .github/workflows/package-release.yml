@@ -2,15 +2,76 @@ name: 打包 GSManager 4
 
 on:
   workflow_dispatch:
-  release:
-    types: [published]
+  push:
+    tags: ['v*']
 
 permissions:
   contents: read
 
 jobs:
+  inspect:
+    name: 核对发行标签与已锁定提交
+    runs-on: ubuntu-22.04
+    outputs:
+      commit: ${{ steps.ref.outputs.commit }}
+      tag_oid: ${{ steps.ref.outputs.tag_oid }}
+      agent: ${{ steps.components.outputs.agent }}
+      panel: ${{ steps.components.outputs.panel }}
+    steps:
+      - name: 检出提交与发行标签
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 核对触发来源及发行说明
+        id: ref
+        shell: bash
+        run: bash .github/scripts/inspect-release-ref.sh RELEASE-NOTES.md
+
+      - name: 运行标签及发行脚本回归
+        shell: bash
+        run: |
+          bash .github/scripts/test-inspect-release-ref.sh
+          bash .github/scripts/test-publish-release.sh
+
+      - name: 读取本次构建锁定的组件提交
+        id: components
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          foreach ($name in 'agent', 'panel') {
+            $component = "GSM-$name"
+            $entry = git ls-tree HEAD -- $component
+            if ($entry -cnotmatch '^160000 commit ([0-9a-f]{40})\tGSM-(agent|panel)$') {
+              throw "主仓未锁定有效的 $component 组件提交。"
+            }
+            "$name=$($Matches[1])" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: 验证对应源码可匿名下载
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          AGENT_SHA: ${{ steps.components.outputs.agent }}
+        run: |
+          curl --fail --silent --show-error --head --proto '=https' --max-time 30 \
+            "https://codeload.github.com/GSManagerXZ/GSM-agent/tar.gz/$AGENT_SHA" >/dev/null || {
+            echo '对应 Agent 源码无法匿名下载；请先核对仓库可见性和锁定提交。' >&2
+            exit 1
+          }
+
+      - name: 保存已审核的发行说明
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-notes
+          path: RELEASE-NOTES.md
+          if-no-files-found: error
+
   package:
     name: 打包 ${{ matrix.platform }} x86_64
+    needs: inspect
     runs-on: ${{ matrix.runner }}
     environment: release-signing
     strategy:
@@ -31,27 +92,14 @@ jobs:
       - name: 检出主仓
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ needs.inspect.outputs.commit }}
           persist-credentials: false
-
-      - name: 读取本次构建锁定的组件提交
-        id: components
-        shell: pwsh
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          foreach ($name in 'agent', 'panel') {
-            $component = "GSM-$name"
-            $entry = git ls-tree HEAD -- $component
-            if ($entry -cnotmatch '^160000 commit ([0-9a-f]{40})\tGSM-(agent|panel)$') {
-              throw "主仓未锁定有效的 $component 组件提交。"
-            }
-            "$name=$($Matches[1])" >> $env:GITHUB_OUTPUT
-          }
 
       - name: 检出锁定的 Agent
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: GSManagerXZ/GSM-agent
-          ref: ${{ steps.components.outputs.agent }}
+          ref: ${{ needs.inspect.outputs.agent }}
           path: GSM-agent
           token: ${{ secrets.GSM_SUBMODULE_READ_TOKEN || github.token }}
           persist-credentials: false
@@ -60,10 +108,15 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: GSManagerXZ/GSM-panel
-          ref: ${{ steps.components.outputs.panel }}
+          ref: ${{ needs.inspect.outputs.panel }}
           path: GSM-panel
           token: ${{ secrets.GSM_SUBMODULE_READ_TOKEN || github.token }}
           persist-credentials: false
+
+      - name: 验证跳版本更新与制品缺损处理
+        if: matrix.platform == 'linux'
+        shell: pwsh
+        run: ./.github/scripts/test-bundle-distribution.ps1
 
       - name: 配置 Go 与缓存
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
@@ -136,35 +189,96 @@ jobs:
         shell: bash
         run: bash ./.github/scripts/check-linux-file-executor.sh ./release-assets
 
+      - name: 生成并复核分发套件
+        shell: pwsh
+        run: |
+          ./.github/scripts/bundle-distribution.ps1 `
+            -Platform '${{ matrix.platform }}' `
+            -BuildRoot (Join-Path $env:RUNNER_TEMP 'gsm-build') `
+            -SignedAssets ./release-assets `
+            -OutputDirectory ./distribution
+
       - name: 保存可下载制品
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: gsmanager-${{ matrix.platform }}-x86_64
-          path: release-assets/*
+          name: ${{ matrix.platform }}-x86_64
+          path: distribution/
           if-no-files-found: error
           compression-level: 0
 
   publish:
-    name: 附加到 GitHub Release
-    if: github.event_name == 'release'
-    needs: package
+    name: 上传 RainS3 并创建 GitHub Release
+    if: github.event_name == 'push'
+    needs: [inspect, package]
     runs-on: ubuntu-22.04
+    environment: release-publishing
+    concurrency:
+      group: gsmanager4-production-publish
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
+      - name: 检出本批发布脚本
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.inspect.outputs.commit }}
+          persist-credentials: false
+
+      - name: 下载审核通过的发行说明
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release-notes
+          path: release-review
+
       - name: 下载双平台制品
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: gsmanager-*-x86_64
-          path: release-assets
-          merge-multiple: true
+          pattern: '*-x86_64'
+          path: distribution
 
-      - name: 核对摘要并上传到当前 Release
+      - name: 重新核对远程标签与公开对应源码
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          TAG_OID: ${{ needs.inspect.outputs.tag_oid }}
+          AGENT_SHA: ${{ needs.inspect.outputs.agent }}
         run: |
-          cd release-assets
-          sha256sum --check SHA256SUMS-windows-x86_64.txt SHA256SUMS-linux-x86_64.txt
-          gh release upload --repo "$GITHUB_REPOSITORY" -- "$RELEASE_TAG" ./*
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq '.object | select(.type == "tag") | .sha')
+          [[ -n "$current" && "$current" == "$TAG_OID" ]] || {
+            echo '远端附注标签在构建后发生变化，已停止发行。' >&2
+            exit 1
+          }
+          curl --fail --silent --show-error --head --proto '=https' --max-time 30 \
+            "https://codeload.github.com/GSManagerXZ/GSM-agent/tar.gz/$AGENT_SHA" >/dev/null || {
+            echo '对应 Agent 源码无法匿名下载，已停止发行。' >&2
+            exit 1
+          }
+
+      - name: 确认 AWS CLI 支持条件写入参数
+        shell: bash
+        run: |
+          aws s3api put-object --generate-cli-skeleton input | jq -e 'has("IfMatch") and has("IfNoneMatch")' >/dev/null || {
+            echo '当前 AWS CLI 不支持 S3 条件写入；请使用支持两个条件参数的 AWS CLI v2 后重试。' >&2
+            exit 1
+          }
+
+      - name: 核对分发制品、上传并发布发行说明
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          TAG_OID: ${{ needs.inspect.outputs.tag_oid }}
+          RELEASE_SHA: ${{ needs.inspect.outputs.commit }}
+          AGENT_SHA: ${{ needs.inspect.outputs.agent }}
+          PANEL_SHA: ${{ needs.inspect.outputs.panel }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.GSM_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.GSM_S3_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: ${{ vars.GSM_S3_REGION }}
+          GSM_S3_ENDPOINT: https://cn-nb1.rains3.com
+          GSM_S3_BUCKET: public-files
+          GSM_S3_PREFIX: 开源项目/GSManager4
+          GSM_S3_PUBLIC_BASE: https://public-files.cn-nb1.rains3.com/%E5%BC%80%E6%BA%90%E9%A1%B9%E7%9B%AE/GSManager4
+        run: |
+          bash .github/scripts/publish-release.sh distribution "$RELEASE_TAG" "$RELEASE_SHA" \
+            "$AGENT_SHA" "$PANEL_SHA" release-review/RELEASE-NOTES.md
