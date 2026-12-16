@@ -2,6 +2,11 @@ name: 打包 GSManager 4
 
 on:
   workflow_dispatch:
+    inputs:
+      release_from_run:
+        description: 从已有标签构建补发 GitHub Release，填 Actions 运行 ID；留空只构建 main
+        type: string
+        required: false
   push:
     tags: ['v*']
 
@@ -11,12 +16,14 @@ permissions:
 jobs:
   inspect:
     name: 核对发行标签与已锁定提交
+    if: github.event_name == 'push' || inputs.release_from_run == ''
     runs-on: ubuntu-22.04
     outputs:
       commit: ${{ steps.ref.outputs.commit }}
       tag_oid: ${{ steps.ref.outputs.tag_oid }}
       agent: ${{ steps.components.outputs.agent }}
       panel: ${{ steps.components.outputs.panel }}
+      destination: ${{ steps.destination.outputs.name }}
     steps:
       - name: 检出提交与发行标签
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -28,6 +35,18 @@ jobs:
         id: ref
         shell: bash
         run: bash .github/scripts/inspect-release-ref.sh RELEASE-NOTES.md
+
+      - name: 确定标签发布渠道
+        id: destination
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          DESTINATION: ${{ vars.GSM_RELEASE_DESTINATION || 'github' }}
+        run: |
+          case "$DESTINATION" in
+            github|rains3) echo "name=$DESTINATION" >> "$GITHUB_OUTPUT" ;;
+            *) echo 'GSM_RELEASE_DESTINATION 只支持 github 或 rains3。' >&2; exit 1 ;;
+          esac
 
       - name: 运行标签及发行脚本回归
         shell: bash
@@ -194,9 +213,38 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  publish-github:
+    name: 发布 GitHub Release 附件
+    needs: [inspect, package]
+    if: >-
+      ${{ !cancelled() && (
+        (github.event_name == 'push' && needs.inspect.outputs.destination == 'github' && needs.package.result == 'success') ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_from_run != '')
+      ) }}
+    runs-on: ubuntu-22.04
+    concurrency:
+      group: gsmanager4-production-publish
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: 检出本次发布脚本
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: 按原标签和制品发布 GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ inputs.release_from_run || github.run_id }}
+          EXPECTED_TAG_OID: ${{ needs.inspect.outputs.tag_oid }}
+        run: ./.github/scripts/publish-github-release.ps1 -Repository $env:GITHUB_REPOSITORY -RunId $env:SOURCE_RUN_ID -ExpectedTagOid $env:EXPECTED_TAG_OID
+
   publish:
     name: 上传 RainS3 并创建 GitHub Release
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && needs.inspect.outputs.destination == 'rains3'
     needs: [inspect, package]
     runs-on: ubuntu-22.04
     environment: release-publishing

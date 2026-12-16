@@ -1,11 +1,11 @@
 # GSManager 4 构建与发布
 
-每次标签发布都为 Windows 和 Linux x86_64 构建一份**完整离线套件**，另同步发布同批的独立插件更新包。完整套件包含当前版本全部支持的插件，不要求补装错过的中间版本；安装器仍只应用本次选中的组件。独立插件包适用于明确知道要更新哪一项、且现有 Agent 和依赖兼容的场景。
+每次标签发布都为 Windows 和 Linux x86_64 构建一份**完整离线套件**，另同步发布同批的独立插件更新包。默认把这些制品附在对应版本的 GitHub Release，不访问对象存储。完整套件包含当前版本全部支持的插件，不要求补装错过的中间版本；安装器仍只应用本次选中的组件。独立插件包适用于明确知道要更新哪一项、且现有 Agent 和依赖兼容的场景。
 
 ## 下载、升级及回退
 
-- RainS3 只提供一个当前版本。完整套件固定入口为 [Windows x86_64](https://public-files.cn-nb1.rains3.com/%E5%BC%80%E6%BA%90%E9%A1%B9%E7%9B%AE/GSManager4/latest/gsmanager-windows-x86_64.zip) 和 [Linux x86_64](https://public-files.cn-nb1.rains3.com/%E5%BC%80%E6%BA%90%E9%A1%B9%E7%9B%AE/GSManager4/latest/gsmanager-linux-x86_64.zip)。`latest/windows-x86_64/plugins/`、`latest/linux-x86_64/plugins/` 每个平台每个插件一个独立签名包，文件名不带发行版本。按[当前发布索引](https://public-files.cn-nb1.rains3.com/%E5%BC%80%E6%BA%90%E9%A1%B9%E7%9B%AE/GSManager4/latest/release.json)查标签、是否预发行、精确组件提交、插件实际版本、下载链接、大小和 SHA-256。`latest/RELEASE-NOTES.md` 说明当前更新和升级步骤。
-- 首次发布成功前这些链接不可用。预发行可以成为当前版本，版本号高于当前版才会替换；同一版本的正式版高于预发行。GitHub Release 保存各版本的更新说明，但其下载链接永远指向当前版本，不提供该历史版本的二进制。GitHub 仍将 RC 标记为预发行。
+- **GitHub（默认）**：在[对应版本的 Release](https://github.com/GSManagerXZ/GSManager4/releases) 附件栏下载平台套件或单个插件，核对 `SHA256SUMS.txt`。附件始终对应该标签，私有仓库需要读取权限；RC 仍标为预发行。
+- **RainS3（可选）**：只提供一个当前版本，公开下载入口为 [Windows x86_64](https://public-files.cn-nb1.rains3.com/%E5%BC%80%E6%BA%90%E9%A1%B9%E7%9B%AE/GSManager4/latest/gsmanager-windows-x86_64.zip) 和 [Linux x86_64](https://public-files.cn-nb1.rains3.com/%E5%BC%80%E6%BA%90%E9%A1%B9%E7%9B%AE/GSManager4/latest/gsmanager-linux-x86_64.zip)。`latest/<平台>-x86_64/plugins/` 每个平台每个插件一个独立签名包，文件名不带版本。按[当前发布索引](https://public-files.cn-nb1.rains3.com/%E5%BC%80%E6%BA%90%E9%A1%B9%E7%9B%AE/GSManager4/latest/release.json)查标签、插件版本、大小和 SHA-256；`latest/RELEASE-NOTES.md` 说明本版更新。该渠道的 GitHub Release 只有发行说明，不把滚动链接当成历史版本下载；首次上传前 RainS3 链接不可用。
 - 完整套件只解开**下载的外层 ZIP**。保留同批内层签名包和安装入口在同一目录。Windows 双击 `gsm-setup.exe`，Linux 先执行 `sha256sum --check SHA256SUMS-linux-x86_64.txt`，再执行 `bash ./gsm-setup.sh`（按提示提供系统权限）。Linux 受管安装需 systemd，当前构建基线为 Ubuntu 22.04、glibc 2.35。内层 Windows 是 `.zip`、Linux 是 `.tar.gz`，不需要再解包。
 - 先备份面板数据与游戏存档，确认在途任务，再选「从离线包安装 / 更新组件」，勾选要更新的已装面板、Agent 或插件，不必逐个下载插件包。原有插件启用状态与配置按正常更新规则保留。仅更新插件时，使用同平台的签名单包与同批安装入口，或在允许网页升级的部署中按「设置 → 升级/安装插件」上传；标准部署仍只允许使用包含兼容核心的离线覆盖。Linux `file.manager` 单包含静态特权执行器，现有远程特权授权和精确包摘要要求不变。
 - 更新前留存正在使用的兼容套件；不会在 RainS3 留旧包。回退时用自己留存的该批安装入口和签名包选择回退目标。不卸载或手工删除现有服务、配置和存档；如果旧版不兼容数据库或运行状态，按该次发行说明恢复备份或先处理依赖。
@@ -13,14 +13,15 @@
 ## 首次配置
 
 1. 在主仓设置 `release-signing`：保留 `main` 的 Branch 规则，增加受信标签的 Tag 规则（首发建议精确匹配 `v4.0.0-rc.1`；后续按发布计划放行）。变量 `GSM_RELEASE_PUBLIC_KEY_HEX` 是现有所有者 Ed25519 原始公钥（64 位十六进制）；Secret `GSM_RELEASE_SIGNING_KEY_BASE64` 是同一所有者的 PKCS#8 DER 私钥的单行 Base64。Base64 不是加密，不能将其写入源码或日志。构建需要 `GSM_SUBMODULE_READ_TOKEN` 时，只授予读取相应私有仓库的权限。
-2. 设置 `release-publishing`：只允许受信发行标签，首发可同样精确匹配。添加 Environment secrets `GSM_S3_ACCESS_KEY_ID` 和 `GSM_S3_SECRET_ACCESS_KEY`，Environment variable `GSM_S3_REGION=rainyun`（[雨云 SDK 示例](https://www.rainyun.com/docs/products/ros/practice/nodejs)的 S3 签名区域，若控制台另有明确值以控制台为准）。为发布身份授予 `public-files` 桶下 `开源项目/GSManager4/latest/` 的对象读取、写入权限，不授予删除或其他项目前缀的权限。签名 `HEAD` 探测不存在的键必须返回 404 而不是 403；如果服务商要求授予列举权限，只授予为该发行前缀所需的权限，并实际复核响应。匿名端只需能下载发布对象。生产首发前在隔离测试前缀确认对象存储支持条件写入，尤其是拒绝已存在时的 `If-None-Match: *` 和 ETag 不匹配的 `If-Match`；不能用不带条件的覆盖代替。推送发行标签的权限只给负责发布的人，禁止移动和删除已发布标签。
-3. 按负责人授权，安装包和插件可公开下载，GitHub 仓库可保持私有；工作流通过最小权限凭据检出已锁定的精确提交，不检测匿名源码可见性，也不上传源码归档。索引中的 `agentSourceUrl` 和随包 `SOURCE.txt` 只用来标明构建来源，可能需仓库权限，不是公开源码下载地址。分发授权、第三方许可和随包声明由发行负责人按实际授权处理；签名不代替许可核验。
-4. 如果桶启用了对象版本化，覆盖不会删除 S3 内部的非当前版本。若存储侧也只保留一份，请由桶管理员为发行前缀配置非当前版本生命周期；不要清理同桶的其他内容。插件退役或不再支持某平台时，发布前先按旧索引核对并定点清理相应公开对象；发布工作流不遍历或批量删除桶内容。
+2. 主仓 Actions 仓库变量 `GSM_RELEASE_DESTINATION` 留空或设为 `github` 时，标签构建只发布 GitHub Release；设为 `rains3` 才启用原对象存储流程，两个渠道不会同时写入。只在启用 RainS3 时需要 `release-publishing` 环境，且只放行受信标签。保留环境 Secrets `GSM_S3_ACCESS_KEY_ID`、`GSM_S3_SECRET_ACCESS_KEY`、变量 `GSM_S3_REGION=rainyun`（参见[雨云 SDK 示例](https://www.rainyun.com/docs/products/ros/practice/nodejs)）。为发布身份授予 `public-files` 桶下 `开源项目/GSManager4/latest/` 的读写权限，不授予删除或其他前缀权限。签名 `HEAD` 应对缺失键返回 404；生产首发前在隔离前缀验证 `If-None-Match: *` 和 `If-Match` 能拒绝冲突，不用无条件写代替。推送发行标签的权限只给负责发布的人，禁止移动和删除已发布标签。
+3. 工作流按锁定的精确提交构建，不检测匿名源码可见性，也不上传源码归档。`SOURCE.txt` 和 RainS3 索引的 `agentSourceUrl` 只标明构建来源，可能需仓库权限。分发授权、第三方许可和随包声明由发行负责人按实际授权处理；签名不代替许可核验。
+4. RainS3 如启用对象版本化，应按发行前缀为非当前版本配置生命周期。恢复自动发布前核对任何手动写入的 `latest/` 对象，包括索引、精确键、摘要及 `gsm-tag` 元数据；不要用无条件覆盖或批量删除解决冲突。
 
 ## 发起一次发行
 
 1. 按[主仓发行规则](../AGENTS.md#四编译交付实测按需)确定上一成功发行的基线。对比主仓和所锁定组件的提交：`git log <上一标签>..<候选提交>`、`git diff --submodule=log <上一标签> <候选提交>`，再分别到组件仓检查旧新指针间的 `git log` 和文件差异。记录受影响插件 ID、平台、依赖、版本、退役以及升级注意事项。首次发行核实锁定版本的实际能力；预发行不得截断下一正式版的变更范围。
 2. 准备 UTF-8 中文发行说明，至少有 `## 本次更新` 和 `## 如何更新` 两节。列清用户可见变更、对应组件或插件、应更新的目标及平台；写明完整包覆盖步骤、插件单包适用条件、备份、是否重启及可行的回退方法。不能用自动生成的提交列表替代。与负责人核对范围、锁定提交、发布标签、制品，以及将自动触发的主仓「打包 GSManager 4」工作流。
 3. 将工作流及锁定指针先推到 `main`。获准后在该提交创建附注标签，保留说明的 Markdown 标题，例如 `git tag --annotate --cleanup=verbatim --file /path/to/release-notes.md v4.0.0-rc.1 <已确认提交>`，再 `git push origin refs/tags/v4.0.0-rc.1`。正式版标签格式为 `vMAJOR.MINOR.PATCH`，预发行用 `vMAJOR.MINOR.PATCH-rc.N`。不要预先创建 GitHub Release，也不要批量推送发布标签。
-4. 「打包 GSManager 4」校验标签、锁定的构建提交和同批双平台制品；通过后更新 RainS3 `latest/` 的完整套件及各平台独立包，公网核对制品后才更新发行索引并为已有标签创建 GitHub Release。手动运行 `main` 只在 Actions Artifacts 生成 `windows-x86_64`、`linux-x86_64`，不会上传 RainS3 或创建 Release。Git 标签不改写组件各自的版本。
-5. 核对公网实际下载的 SHA-256、当前发行索引及 GitHub Release。多个对象不能原子切换；更新中如果下载与索引摘要不符，不要安装，稍后重试。部分上传或 Release 失败时，先查原运行和线上各对象，再经批准重跑**失败任务**，复用该次已验的矩阵制品。上一批更新未完成时先对账补齐原批，不跳过它直接发布新标签。若重建造成同标签摘要不同，禁止覆盖；原制品遗失时由维护者核实已写对象后定点恢复，不能用不同内容冒充同一标签。旧运行补跑不得把最新版改回旧版。
+4. 「打包 GSManager 4」校验标签、锁定提交和同批双平台制品。默认先创建 GitHub Release 草稿，附件大小和 SHA-256 全部匹配后才发布；RainS3 渠道则先上传、回读公网制品和索引，再创建 GitHub 说明页。Git 标签不改写组件各自的版本。
+5. 手动选择 `main` 并留空 `release_from_run` 只构建 Actions Artifacts。经批准补发 GitHub 附件时，填原标签构建的 Actions 运行 ID，例如 `gh workflow run package-release.yml --ref main -f release_from_run=<运行ID>`。要求原标签预检及两平台打包成功、原制品仍在、标签未变。补发不会重编、不会推标签、不会访问 RainS3，也不会覆盖不同内容的同标签附件。
+6. 发布失败先查原运行和线上对象，禁止移动标签、覆盖同标签不同字节，或用旧版本覆盖 RainS3 新版本。RainS3 多个对象不能原子切换；下载摘要与索引不符时不要安装。在 RainS3 模式下经批准重跑失败任务须复用同批制品；手动上传后先核对对象，再决定是否恢复自动发布。
