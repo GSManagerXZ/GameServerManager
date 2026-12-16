@@ -118,10 +118,9 @@ try {
     $ids = @(gh api --paginate "$api/releases?per_page=100" --jq ".[] | select(.tag_name == `"$tag`") | .id")
     if ($ids.Count -eq 0) {
         $null = Get-TagRef
-        $flags = @()
-        if ($prerelease) { $flags += '--prerelease' }
-        gh release create $tag --repo $Repository --verify-tag --draft --title $tag --notes-file $notesFile @flags
-        $ids = @(gh api --paginate "$api/releases?per_page=100" --jq ".[] | select(.tag_name == `"$tag`") | .id")
+        # 新草稿可能还未出现在列表中；直接使用创建响应中的 ID。
+        $ids = @(gh api -X POST "$api/releases" -f "tag_name=$tag" -f "name=$tag" -f "target_commitish=$($run.head_sha)" `
+            -F "body=@$notesFile" -F draft=true -F "prerelease=$($prerelease.ToString().ToLowerInvariant())" --jq '.id')
     }
     if ($ids.Count -ne 1 -or $ids[0] -notmatch '\A[1-9][0-9]*\z') { throw '无法唯一核对 GitHub Release。' }
     $releaseApi = "$api/releases/$($ids[0])"
