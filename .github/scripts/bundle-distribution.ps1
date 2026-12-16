@@ -69,7 +69,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $root 'GSM-agent/LICENSE') -Destination (Join-Path $temp $agentLicense)
     Copy-Item -LiteralPath (Join-Path $root 'GSM-panel/LICENSE') -Destination (Join-Path $temp $panelLicense)
     $source = 'SOURCE.txt'
-    $sourceText = "Agent 与随附插件及安装入口的对应源码（锁定提交）：`nhttps://github.com/GSManagerXZ/GSM-agent/tree/$agent`n"
+    $sourceText = "Agent 与随附插件及安装入口的构建提交（需有仓库读取权限）：`nhttps://github.com/GSManagerXZ/GSM-agent/tree/$agent`n发行包不附源码归档。`n"
     [IO.File]::WriteAllText((Join-Path $temp $source), $sourceText)
     Copy-Item -LiteralPath (Join-Path $temp $agentLicense), (Join-Path $temp $source) -Destination $pluginDir
 

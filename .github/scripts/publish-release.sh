@@ -155,10 +155,10 @@ cat >> "$tmp/github.md" <<EOF
 - [Windows x86_64 离线套件]($base/latest/gsmanager-windows-x86_64.zip)
 - [Linux x86_64 离线套件]($base/latest/gsmanager-linux-x86_64.zip)
 
-## 校验与源码
+## 校验与构建提交
 
 - [当前最新版索引：SHA-256、文件大小、独立插件及提交]($base/$index)
-- [本页版本的 Agent 对应源码（\`$agent\`）]($source_url)
+- 本页版本的 Agent 构建提交：\`$agent\`。索引中的仓库地址用于溯源，不是公开源码下载地址。
 EOF
 
 verify_github_release() {

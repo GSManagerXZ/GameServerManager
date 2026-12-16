@@ -49,18 +49,6 @@ jobs:
             "$name=$($Matches[1])" >> $env:GITHUB_OUTPUT
           }
 
-      - name: 验证对应源码可匿名下载
-        if: github.event_name == 'push'
-        shell: bash
-        env:
-          AGENT_SHA: ${{ steps.components.outputs.agent }}
-        run: |
-          curl --fail --silent --show-error --head --proto '=https' --max-time 30 \
-            "https://codeload.github.com/GSManagerXZ/GSM-agent/tar.gz/$AGENT_SHA" >/dev/null || {
-            echo '对应 Agent 源码无法匿名下载；请先核对仓库可见性和锁定提交。' >&2
-            exit 1
-          }
-
       - name: 保存已审核的发行说明
         if: github.event_name == 'push'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -236,22 +224,16 @@ jobs:
           pattern: '*-x86_64'
           path: distribution
 
-      - name: 重新核对远程标签与公开对应源码
+      - name: 重新核对远程标签
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
           TAG_OID: ${{ needs.inspect.outputs.tag_oid }}
-          AGENT_SHA: ${{ needs.inspect.outputs.agent }}
         run: |
           current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq '.object | select(.type == "tag") | .sha')
           [[ -n "$current" && "$current" == "$TAG_OID" ]] || {
             echo '远端附注标签在构建后发生变化，已停止发行。' >&2
-            exit 1
-          }
-          curl --fail --silent --show-error --head --proto '=https' --max-time 30 \
-            "https://codeload.github.com/GSManagerXZ/GSM-agent/tar.gz/$AGENT_SHA" >/dev/null || {
-            echo '对应 Agent 源码无法匿名下载，已停止发行。' >&2
             exit 1
           }
 

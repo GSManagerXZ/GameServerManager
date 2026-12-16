@@ -179,6 +179,7 @@ jq -e --arg tag "$first" --arg agent "$agent" --arg base "$GSM_S3_PUBLIC_BASE" '
   (.platforms[0].attachments | length == 2)
 ' "$STATE/store/latest/release.json" >/dev/null
 grep -Fqx "github:$first:true:--latest=false" "$STATE/events"
+jq -e --arg agent "$agent" '.body | contains("Agent 构建提交：`" + $agent + "`。") and (contains("源码下载地址") and (contains("/GSM-agent/tree/") | not))' "$STATE/$first.github" >/dev/null
 [[ $(grep -c '^put:fixture/latest/gsmanager-windows-x86_64.zip$' "$STATE/events") == 1 ]]
 [[ ! -e $STATE/store/releases ]]
 run "$first"
