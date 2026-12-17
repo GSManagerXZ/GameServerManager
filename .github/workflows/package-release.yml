@@ -215,10 +215,15 @@ jobs:
 
       - name: 用面板正式解析器复核最终签名套件
         env:
-          GSM_TEST_DISTRIBUTION: ../distribution/gsmanager-${{ matrix.platform }}-x86_64.zip
+          # Go 测试会切换到包目录，套件必须用主仓的绝对路径。
+          GSM_TEST_DISTRIBUTION: ${{ github.workspace }}/distribution/gsmanager-${{ matrix.platform }}-x86_64.zip
         working-directory: GSM-panel
         shell: pwsh
-        run: go test ./internal/systemupgrade -run '^TestBuiltDistribution$' -count=1
+        run: |
+          if (-not (Test-Path -LiteralPath $env:GSM_TEST_DISTRIBUTION -PathType Leaf)) {
+            throw '面板验包未开始：找不到本批分发套件，请检查工作区绝对路径。'
+          }
+          go test ./internal/systemupgrade -run '^TestBuiltDistribution$' -count=1
 
       - name: 上传已复核制品
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
