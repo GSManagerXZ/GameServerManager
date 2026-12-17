@@ -91,6 +91,7 @@ for platform in windows linux; do
         def sha: matches("\\A[0-9a-f]{64}\\z");
         length == 1 and (.[0] |
             .platform == $platform and .arch == "x86_64" and (.suiteSha256 | sha) and
+            ((has("layoutVersion") | not) or .layoutVersion == 2) and
             (.plugins | type == "array" and length > 0 and
                 all(.[];
                     (.id | matches("\\A[A-Za-z0-9][A-Za-z0-9._-]*\\z")) and
@@ -100,6 +101,23 @@ for platform in windows linux; do
     ' "$inventory" >/dev/null 2>&1 || die "$suffix 的 inventory.json 字段、插件对象路径或唯一性不符合约定。"
     object=latest/$outer
     register "$object" "$dir/$outer" application/zip "$(jq -r '.suiteSha256' "$inventory")"
+    if [[ $(jq -r '.layoutVersion // 1' "$inventory") == 2 ]]; then
+        expected_main="gsmanager-$suffix.$extension"
+        combo_entry='web-upgrade/file-components-linux-x86_64.tar.gz'
+        zipinfo -l "$dir/$outer" > "$tmp/suite-layout" || die "$suffix 的发行 ZIP 无法读取。"
+        # zipinfo 的压缩方式列为 stor；拒绝重复、目录或有解压转换的子包。
+        awk -v name="$expected_main" '$NF==name { n++; if ($(NF-3) != "stor" || $4 <= 0 || $1 !~ /^-/) bad=1 } END { exit !(n==1 && !bad) }' "$tmp/suite-layout" ||
+            die "$suffix 缺少唯一未压缩的签名内包。"
+        if [[ $platform == linux ]]; then
+            awk -v name="$combo_entry" '$NF==name { n++; if ($(NF-3) != "stor" || $4 <= 0 || $1 !~ /^-/) bad=1 } END { exit !(n==1 && !bad) }' "$tmp/suite-layout" ||
+                die 'Linux 套件缺少唯一未压缩的文件组件组合。'
+            expected_combo=$(jq -er '.plugins[] | select(.id=="file.manager") | .sha256' "$inventory") || die '缺少同批文件管理插件的摘要。'
+            actual_combo=$(unzip -p "$dir/$outer" "$combo_entry" | sha256sum) || die '读取套件内文件组件组合失败。'
+            [[ ${actual_combo%% *} == "$expected_combo" ]] || die 'Linux 文件组件组合与同批签名独立包摘要不同。'
+        else
+            awk -v name="$combo_entry" '$NF==name { bad=1 } END { exit bad }' "$tmp/suite-layout" || die 'Windows 套件不可包含 Linux 文件组合。'
+        fi
+    fi
     dispositions[$object]="attachment; filename=\"$outer\""
     entry "$object" > "$tmp/$platform.suite"
     jq -r '.plugins | sort_by(.id)[] | [.id,.version,.file,.sha256] | @tsv' "$inventory" > "$tmp/inventory.tsv"

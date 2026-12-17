@@ -54,6 +54,11 @@ foreach ($name in $expected) {
         throw "生成分发套件失败：$name 缺失或与签名后摘要不符；请重新打包。"
     }
 }
+$fileBundleEntry = 'web-upgrade/file-components-linux-x86_64.tar.gz'
+$fileBundle = @($plugins | Where-Object { $_.id -ceq 'file.manager' })
+if ($Platform -eq 'linux' -and $fileBundle.Count -ne 1) {
+    throw '生成 Linux 分发套件失败：缺少唯一的已签名文件组件组合。'
+}
 
 $temp = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('gsm-bundle-' + [guid]::NewGuid()))).FullName
 try {
@@ -75,6 +80,9 @@ try {
 
     $files = [ordered]@{}
     foreach ($name in $innerName, $setupName) { $files[$name] = Join-Path $SignedAssets $name }
+    if ($Platform -eq 'linux') {
+        $files[$fileBundleEntry] = Join-Path $SignedAssets (Split-Path -Leaf $fileBundle[0].file)
+    }
     foreach ($name in $agentLicense, $panelLicense, $source) { $files[$name] = Join-Path $temp $name }
     $sums = foreach ($name in $files.Keys) { "$(Get-Sha256 $files[$name])  $name" }
     $files[$checksumName] = Join-Path $temp $checksumName
@@ -94,6 +102,7 @@ try {
         foreach ($name in $files.Keys) {
             $entry = $zip.GetEntry($name)
             if (!$entry) { throw "分发套件缺少 $name。" }
+            if ($entry.CompressedLength -ne $entry.Length) { throw "分发套件中 $name 不是原字节存储。" }
             $stream = $entry.Open()
             try {
                 $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)).ToLowerInvariant()
@@ -101,7 +110,7 @@ try {
             } finally { $stream.Dispose() }
         }
     } finally { $zip.Dispose() }
-    [ordered]@{ platform = $Platform; arch = 'x86_64'; suiteSha256 = (Get-Sha256 $suite); plugins = $plugins } |
+    [ordered]@{ platform = $Platform; arch = 'x86_64'; layoutVersion = 2; suiteSha256 = (Get-Sha256 $suite); plugins = $plugins } |
         ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $public 'inventory.json') -Encoding utf8NoBOM
     Copy-Item -LiteralPath $public -Destination $OutputDirectory -Recurse
 } finally {

@@ -9,17 +9,20 @@ try {
     # 这里仅验证封套边界，签名归档有效性由上游打包工序核验。
     $expected = @(
         @{ kind = 'plugin'; id = 'demo.echo'; version = '0.2.0' },
-        @{ kind = 'plugin'; id = 'demo.identity'; version = '0.3.0' }
+        @{ kind = 'plugin'; id = 'demo.identity'; version = '0.3.0' },
+        @{ kind = 'plugin'; id = 'file.manager'; version = '0.1.0' }
     )
     @{ formatVersion = 3; os = 'linux'; arch = 'x86_64'; components = $expected } |
         ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $payload 'release-manifest.json') -Encoding utf8NoBOM
     $checks = 'SHA256SUMS-linux-x86_64.txt'
     $inner = 'gsmanager-linux-x86_64.tar.gz'
     $echo = 'gsm-plugin-demo.echo-0.2.0-linux-x86_64.tar.gz'
+    $combo = 'gsm-plugin-file.manager-0.1.0-linux-x86_64.tar.gz'
     $inputs = [ordered]@{
         $inner = '目标版本的完整签名归档夹具（含更新后的两个插件）'
         'gsm-setup.sh' = '安装入口夹具'
         $echo = '中间版修订的插件夹具'
+        $combo = '签名文件组合原字节夹具'
         'gsm-plugin-demo.identity-0.3.0-linux-x86_64.tar.gz' = '目标版修订的插件夹具'
     }
     $lines = foreach ($name in $inputs.Keys) {
@@ -30,15 +33,24 @@ try {
     [IO.File]::WriteAllText((Join-Path $signed $checks), ($lines -join "`n") + "`n")
     & (Join-Path $PSScriptRoot 'bundle-distribution.ps1') -Platform linux -BuildRoot $build -SignedAssets $signed -OutputDirectory $output
     $inventory = Get-Content -LiteralPath (Join-Path $output 'inventory.json') -Raw | ConvertFrom-Json
-    if ($inventory.plugins.Count -ne 2 -or $inventory.plugins[0].id -cne 'demo.echo' -or $inventory.plugins[0].version -cne '0.2.0' -or
+    if ($inventory.layoutVersion -ne 2 -or $inventory.plugins.Count -ne 3 -or $inventory.plugins[0].id -cne 'demo.echo' -or $inventory.plugins[0].version -cne '0.2.0' -or
         [IO.File]::ReadAllText((Join-Path $output "plugins/$echo")) -cne $inputs[$echo]) {
         throw '跳版回归失败：中间版本已更新的插件没有随目标版本正确提供。'
     }
     $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $output 'gsmanager-linux-x86_64.zip'))
     try {
-        if (-not $zip.GetEntry($inner) -or -not $zip.GetEntry($checks) -or $zip.GetEntry($echo)) {
-            throw '外层套件应保留原内层包和摘要，不应附带独立插件包。'
+        $entry = $zip.GetEntry('web-upgrade/file-components-linux-x86_64.tar.gz')
+        if (-not $zip.GetEntry($inner) -or -not $zip.GetEntry($checks) -or $zip.GetEntry($echo) -or $zip.GetEntry($combo) -or
+            -not $entry -or $entry.Length -ne $entry.CompressedLength) {
+            throw '外层套件须保留签名内包、摘要和固定子目录的未压缩文件组合；不附带其它独立插件包。'
         }
+        $stream = $entry.Open()
+        try {
+            $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)).ToLowerInvariant()
+            if ($hash -cne (Get-FileHash -LiteralPath (Join-Path $signed $combo)).Hash.ToLowerInvariant()) {
+                throw '嵌入文件组合不是已签名独立包的原字节。'
+            }
+        } finally { $stream.Dispose() }
     } finally { $zip.Dispose() }
     [IO.File]::AppendAllText((Join-Path $signed $echo), '模拟损坏')
     $badOutput = Join-Path $root 'failed'

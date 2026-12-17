@@ -162,6 +162,12 @@ expect_failure() {
 
 first=v1.2.0-rc.1
 fixture "$first"
+inventory="$tmp/$first/windows-x86_64/inventory.json"
+cp -- "$inventory" "$tmp/legacy-inventory.json"
+jq '.layoutVersion=2' "$tmp/legacy-inventory.json" > "$inventory"
+expect_failure '发行 ZIP 无法读取' run "$first"
+[[ ! -e $STATE/events && ! -e $STATE/$first.github ]]
+cp -- "$tmp/legacy-inventory.json" "$inventory"
 TAG_OID=5555555555555555555555555555555555555555 expect_failure '对象 ID 与审阅时锁定的 TAG_OID 不同' run "$first"
 [[ ! -e $STATE/events && ! -e $STATE/$first.github ]]
 # 公网校验失败时，不能写版本索引或 GitHub Release；用同一批载荷恢复。

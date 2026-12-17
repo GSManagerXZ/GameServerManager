@@ -196,6 +196,14 @@ jobs:
         shell: bash
         run: bash ./.github/scripts/check-linux-file-executor.sh ./release-assets
 
+      - name: 用已签文件组合摘要重建 Linux 安装入口
+        if: matrix.platform == 'linux'
+        shell: pwsh
+        run: >-
+          ./.github/scripts/rebuild-linux-web-setup.ps1
+          -Tool './GSM-agent/target/${{ matrix.target }}/release/gsm-dev-run'
+          -SignedAssets ./release-assets
+
       - name: 生成并复核分发套件
         shell: pwsh
         run: |
@@ -205,7 +213,14 @@ jobs:
             -SignedAssets ./release-assets `
             -OutputDirectory ./distribution
 
-      - name: 保存可下载制品
+      - name: 用面板正式解析器复核最终签名套件
+        env:
+          GSM_TEST_DISTRIBUTION: ../distribution/gsmanager-${{ matrix.platform }}-x86_64.zip
+        working-directory: GSM-panel
+        shell: pwsh
+        run: go test ./internal/systemupgrade -run '^TestBuiltDistribution$' -count=1
+
+      - name: 上传已复核制品
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ matrix.platform }}-x86_64

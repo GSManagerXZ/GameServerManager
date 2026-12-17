@@ -87,6 +87,36 @@ try {
         if (Compare-Object -CaseSensitive $pluginFiles @((Get-ChildItem -Force -LiteralPath (Join-Path $dir 'plugins')).Name)) {
             throw "$suffix 独立插件目录与清单不一致。"
         }
+        # 无 layoutVersion 的历史构建保持原补发规则；新布局还必须核对嵌入组合原件。
+        if ($null -ne $inventory.layoutVersion) {
+            if ($inventory.layoutVersion -ne 2) { throw "$suffix 分发套件布局版本不受支持。" }
+            $suitePath = Join-Path $dir "gsmanager-$suffix.zip"
+            $listing = @(zipinfo -l $suitePath)
+            function Is-StoredEntry([string] $Name) {
+                $pattern = '^-[^\r\n]*\sstor\s+\S+\s+\S+\s+' + [regex]::Escape($Name) + '$'
+                @($listing | Where-Object { $_ -cmatch $pattern }).Count -eq 1
+            }
+            $mainPath = "gsmanager-$suffix.$ext"
+            $comboPath = 'web-upgrade/file-components-linux-x86_64.tar.gz'
+            $suite = [IO.Compression.ZipFile]::OpenRead($suitePath)
+            try {
+                $inner = @($suite.Entries | Where-Object { $_.FullName -ceq $mainPath })
+                $embedded = @($suite.Entries | Where-Object { $_.FullName -ceq $comboPath })
+                if ($inner.Count -ne 1 -or $inner[0].Length -le 0 -or -not (Is-StoredEntry $mainPath) -or
+                    ($platform -eq 'linux' -and $embedded.Count -ne 1) -or ($platform -eq 'windows' -and $embedded.Count -ne 0)) {
+                    throw "$suffix 缺少未压缩的签名内包，或 Linux 文件组合条目与平台不符。"
+                }
+                if ($platform -eq 'linux') {
+                    $files = @($inventory.plugins | Where-Object { $_.id -ceq 'file.manager' })
+                    if ($files.Count -ne 1 -or -not (Is-StoredEntry $comboPath)) { throw 'Linux 文件组合清单不符。' }
+                    $stream = $embedded[0].Open()
+                    try {
+                        $actual = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)).ToLowerInvariant()
+                        if ($files[0].sha256 -cne $actual) { throw 'Linux 文件组合与同批已签名独立包摘要不同。' }
+                    } finally { $stream.Dispose() }
+                }
+            } finally { $suite.Dispose() }
+        }
         foreach ($name in 'LICENSE-GSM-agent.txt', 'SOURCE.txt') {
             $file = Join-Path $dir "plugins/$name"
             if ($uploads.Contains($name)) {
