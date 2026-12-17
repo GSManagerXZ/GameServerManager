@@ -1,0 +1,5 @@
+#!/bin/bash
+set -eu
+base=$(cd "$(dirname "$0")/.." && pwd -P)
+lib=$base/libc/lib/x86_64-linux-gnu
+exec "$lib/ld-linux-x86-64.so.2" --library-path "$lib:$(dirname "$(gcc -print-file-name=libstdc++.so.6)")" "$base/node-v24.16.0-linux-x64/bin/node" --require "$base/exec-path.cjs" "$@"

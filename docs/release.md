@@ -11,6 +11,16 @@
 - 先备份面板数据与游戏存档，确认在途任务，再选「从离线包安装 / 更新组件」，勾选要更新的已装面板、Agent 或插件，不必逐个下载插件包。原有插件启用状态与配置按正常更新规则保留。仅更新插件时，使用同平台的签名单包与同批安装入口，或在允许网页升级的部署中按「设置 → 升级/安装插件」上传；标准部署仍只允许使用包含兼容核心的离线覆盖。Linux `file.manager` 单包含静态特权执行器，现有远程特权授权和精确包摘要要求不变。
 - 更新前留存正在使用的兼容套件；不会在 RainS3 留旧包。回退时用自己留存的该批安装入口和签名包选择回退目标。不卸载或手工删除现有服务、配置和存档；如果旧版不兼容数据库或运行状态，按该次发行说明恢复备份或先处理依赖。
 
+## HPC 全量编译
+
+仅在负责人明确要求 HPC 时使用。昆山工程根为 `~/Code/GSManager4`，包含独立的 `GSM-agent`、`GSM-panel` 检出、[构建脚本目录](../hpc/)、`cache/` 和 `dist/`。主入口是 `hpc/build.sh`，不在登录节点构建。这里约定的是 GitHub **附件规格**，不是 GitHub 运行器：Linux x86_64 用昆山 glibc 2.33，Windows x86_64 用 MinGW-w64（非 MSVC）。不会触发 Actions、打标签或发布。
+
+1. 每批（含重试）先在昆山登录端运行 `bash "$HOME/Code/GSManager4/hpc/build.sh" --check-inputs`，只做源码准备，不编译。入口用已配置的只读 SSH 别名 `gh-scnet-gsm-agent`、`gh-scnet-gsm-panel` 从 GitHub 的 `GSManagerXZ` 两仓拉取 `main`，再查询远端确认提交。按最后一行将 `GSM_EXPECTED_AGENT`、`GSM_EXPECTED_PANEL` 两个完整提交号写入本次审批命令并导出，不执行脚本输出的文本。核查两仓变更，未确认的代码不得签名。工程根 `build.inputs` 只保留一行受信 Ed25519 原始公钥（64 位小写十六进制，ASCII、LF），不再锁定旧提交。
+2. 昆山账号的所有者签名文件在工程外 `~/.gsmanager-signing/owner-release.pk8`，私有目录 `0700`、普通文件 `0600`，均须归当前用户，禁止链接。不得把密钥内容放入脚本、提交命令、日志、缓存或交付物。只允许审核过的源码与依赖在有签名权限的账号下构建；无密钥、权限错误或公钥不匹配时停止，不生成替代身份。
+3. `cache/roots.pem` 是公开 CA 集，`cache/cargo.tar` 为 Cargo registry 下的 `index` 和 `cache`，`cache/windows-crates.tar` 为按锁文件校验过的 Windows 增量 crate，`cache/go.tar` 为 Go 模块缓存 `cache` 下的 `download`。首次准备或换工具链时核实缓存来源与摘要；[工具锁](../hpc/tools.lock)固定工具链及国内下载地址。即使缓存齐备，作业仍须联网拉取代码。只在获批的提交命令中按 SCNet 规则为拉取和下载子进程提供 `online` Bash 函数；Git 使用 SSH，需验证计算节点到 GitHub 的 SSH 通路，不能仅凭 HTTP 代理可用判定成功。计算节点本地临时盘至少留 16 GiB。
+4. 按 SCNet 规则核实 `whichpartition`，使用昆山 `kshctest` 单节点、`glibc_version: "2.33"` 和 `exclusive: true`（可能整节点计费），建议 16 核、32 GiB，时限依据实测选择。每次在 `~/scnet-hpc-jobs` 下新建独立 `0700` 目录，预检绑定脚本、工具锁、配置及种子缓存摘要。作业在定义 `online` 的同一 Bash 中调用 `. "$HOME/Code/GSManager4/hpc/build.sh"`，再次拉取并核对两仓最新提交。失败、分支变化或与审批不符时停止，重新执行第 1 步；不允许用旧缓存继续。成功后只用这两个提交执行 `git archive`，不合并、不重置工作树、不中途换版本。双平台共用这一快照，在作业日志和 `SOURCE.txt` 记录两仓来源。签名和编译阶段离线。
+5. 只从 `dist/<Slurm作业号>/` 整批取回，通过 `sha256sum -c SHA256SUMS.txt` 后再交付。该目录按 GitHub Release 平铺：两份完整 ZIP、各平台适用的签名单包、`LICENSE-GSM-agent.txt`、`SOURCE.txt` 和总校验清单。Linux 文件组合含静态执行器，同一签名组合原件嵌入外包并绑定到重建的安装入口。脚本调用项目签名工具和面板 `TestBuiltDistribution` 核对两套包；取回后仍须在 Windows 核对交叉产物 `release-info`、协议描述符、签名和依赖。不得把静态校验当作安装实测。失败看对应作业日志，不以临时目录、旧批次或本机补包代替。
+
 ## 首次配置
 
 1. 在主仓设置 `release-signing`：保留 `main` 的 Branch 规则，增加受信标签的 Tag 规则（首发建议精确匹配 `v4.0.0-rc.1`；后续按发布计划放行）。变量 `GSM_RELEASE_PUBLIC_KEY_HEX` 是现有所有者 Ed25519 原始公钥（64 位十六进制）；Secret `GSM_RELEASE_SIGNING_KEY_BASE64` 是同一所有者的 PKCS#8 DER 私钥的单行 Base64。Base64 不是加密，不能将其写入源码或日志。构建需要 `GSM_SUBMODULE_READ_TOKEN` 时，只授予读取相应私有仓库的权限。
