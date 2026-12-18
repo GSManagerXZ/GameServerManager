@@ -13,7 +13,36 @@
 
 ## HPC 全量编译
 
-仅在负责人明确要求 HPC 时使用。昆山工程根为 `~/Code/GSManager4`，包含独立的 `GSM-agent`、`GSM-panel` 检出、[构建脚本目录](../hpc/)、`cache/` 和 `dist/`。主入口是 `hpc/build.sh`，不在登录节点构建。这里约定的是 GitHub **附件规格**，不是 GitHub 运行器：Linux x86_64 用昆山 glibc 2.33，Windows x86_64 用 MinGW-w64（非 MSVC）。不会触发 Actions、打标签或发布。
+昆山工程根为 `~/Code/GSManager4`，包含独立的 `GSM-agent`、`GSM-panel` 检出、[构建脚本目录](../hpc/)、`cache/` 和 `dist/`。登录节点只准备输入，不编译。全量沿用 GitHub **附件规格**，不是 GitHub 运行器：Linux x86_64 用昆山 glibc 2.33，Windows x86_64 用 MinGW-w64（非 MSVC）。不会触发 Actions、打标签或发布。
+
+### 本人在登录节点手动提交
+
+```bash
+cd "$HOME/Code/GSManager4/hpc"
+./submit.sh                                       # 菜单，回车默认双平台全量
+./submit.sh full                                  # 默认 dist/latest
+./submit.sh full --output rc1                     # dist/rc1
+./submit.sh --list-plugins                        # 从最新源码列出插件 ID、版本、平台
+./submit.sh plugins file.manager,network.egress    # 只交付选中的签名插件单包
+./submit.sh plugins process.docker --platform linux
+./submit.sh agent                                 # 仅 Agent 核心与安装入口
+./submit.sh panel --platform windows              # 仅面板与安装入口
+./submit.sh full --dry-run                        # 本地参数预览，不联网，不检查插件目录
+./submit.sh full --prepare-only                   # 拉取、补齐缓存和离线预检，不提交
+```
+
+所有构建方式支持 `--platform both|linux|windows` 和 `--output 名称`。名称限 1–64 个英文字母、数字、点、下划线或短横线，以字母或数字开头。默认双平台按清单取支持的目标，例如 `process.docker` 仅构建 Linux；显式要求不支持的平台会报错。按 ID 构建不会把运行时依赖插件一起打包，请自行确认已装版本。Linux `file.manager` 单包含静态执行器，独立更新不会重新绑定旧套件的安装入口；需要整套文件组合升级时用全量包。
+
+1. 首次部署保证工程、缓存和输出根目录仅本人可读写，给 `submit.sh`、`login-ssh` 执行权限。沿用下文的 GitHub 只读别名、主机密钥、公钥、私钥和种子缓存。登录端需要 Bash 4.2+、Perl（JSON::PP、Digest::SHA、IO::Socket::INET、MIME::Base64）、Git、SSH 和 Slurm 客户端。登录端经当前账号私有 `~/.config/proxy-url`（普通文件、本人所有、`0600`、单行以 LF 结尾）联网，也可以从当前会话的 `GSM_LOGIN_PROXY` 提供 HTTP 代理。不可把凭据写进仓库、命令历史或日志。Git 1.8 使用 `GIT_SSH` 和 CONNECT；代理失败不直连。
+2. 每次执行（含重试）先拉取两仓 `main`，核实最新提交后按 SHA 导出，不改工作树。依赖按这批代码锁文件补齐，既不更新锁文件也不升级到未测试的新版本。缓存失效时用 `cargo fetch --locked`、Go 模块下载及校验、禁止生命周期脚本的 npm 安装验证依赖。已验证的快照按工具链、目标和依赖清单复用，工具与依赖归档以同文件系统硬链接固定在作业目录；不要原地改写缓存。**准备失败不提交，排队期间不追新，计算节点不再拉取或联网补包。** `--prepare-only` 只预热和验证；之后正常提交仍重新拉取一次。
+3. 检查源码、目标目录和资源后输入 `yes`。昆山 `kshctest`，单节点 16 核、32 GiB、30 分钟，glibc 2.33 需独占，可能按整节点计费。记录作业号和 `~/scnet-hpc-jobs/gsm-manual.*` 路径，即可断开终端。用提示的 `squeue`、`tail` 命令查看排队及 `build.log`。回执不明先按作业名查队列和历史，勿直接重提。输入校验或离线编译失败后，检查对应步骤再从登录入口重试，不手动续跑旧脚本。
+4. 作业先验证输入清单，在计算节点临时盘按模式构建。双平台的原生和交叉 Rust 任务各限 8 核，结束后再完成共享元数据、签名与验包。仅 Windows 交付也需要宿主签名工具及部分原生元数据。Agent 核心和指定插件用随作业固定的 `selection.rs` 扩展临时源码中的打包工具，不修改检出。使用 `source`、`dependencies`、`prepare`、`queue_and_start`、`compile`、`sign_and_package`、`verify`、`publish` 和 `total` 区分准备、排队及计算耗时，不能把重叠阶段相加。
+5. 完整套件 `gsmanager-<平台>-x86_64.zip`、独立 `gsm-agent-<平台>-x86_64.zip` 与 `gsm-panel-<平台>-x86_64.zip` 在输出根目录，解开外层后使用同目录安装入口。独立插件在 `plugins/<平台>-x86_64/`。同名覆盖，不清目录。双平台全量刷新本批清单；局部构建合并有效清单，`SOURCE.txt` 记录每个文件的双仓 SHA，作业目录的 `batch.sha256` 和 `batch.sources` 单列本次输入与输出（输出目录的来源文件合并后摘要会变化）。旧版不同名插件保留在盘上但不再列为当前版本。更新单包不改变既有完整 ZIP。
+6. 从工程根用 `flock -s dist/.latest.lock bash -c 'test ! -e dist/.latest.updating && cd dist/latest && sha256sum --strict -c SHA256SUMS.txt'` 核对；自定义输出时三处 `latest` 一起换。发布前先备份将覆盖的文件，失败自动回滚；若异常中断遗留 `.名称.updating`，停止取包和再发布，按标记中的暂存路径、更新清单及 `backup/` 核实恢复旧批次，验证完整后再解除标记。正常更新前自行留存需长期回退的版本。
+
+**验证范围（2026-12-18）：** 昆山登录端已验证两仓通过代理拉取、坏代理拒绝直连、双平台全量与 Linux `process.docker` 独立依赖预检、离线快照摘要和缓存复用。以 Agent `11e71d6`、Panel `89ebe4f` 为例，命中全量缓存的一次准备为 28 秒，其中拉取与导出 14 秒、依赖阶段 8 秒，其余为输入校验等。上次老流程作业 `131841534` 计算耗时 567 秒；两者不是同一阶段，不能据此估算提速。已用隔离夹具验证提交回执、并发发布和失败回滚，用临时测试密钥核验两种插件归档。新入口未实际提交作业，计算端全流程、实际提速和安装均待验证。
+
+### DSH 代提全量作业（原有双次拉取流程）
 
 1. 每批（含重试）先在昆山登录端运行 `bash "$HOME/Code/GSManager4/hpc/build.sh" --check-inputs`，只做源码准备，不编译。入口用已配置的只读 SSH 别名 `gh-scnet-gsm-agent`、`gh-scnet-gsm-panel` 从 GitHub 的 `GSManagerXZ` 两仓拉取 `main`，再查询远端确认提交。按最后一行将 `GSM_EXPECTED_AGENT`、`GSM_EXPECTED_PANEL` 两个完整提交号写入本次审批命令并导出，不执行脚本输出的文本。核查两仓变更，未确认的代码不得签名。工程根 `build.inputs` 只保留一行受信 Ed25519 原始公钥（64 位小写十六进制，ASCII、LF），不再锁定旧提交。
 2. 昆山账号的所有者签名文件在工程外 `~/.gsmanager-signing/owner-release.pk8`，私有目录 `0700`、普通文件 `0600`，均须归当前用户，禁止链接。不得把密钥内容放入脚本、提交命令、日志、缓存或交付物。只允许审核过的源码与依赖在有签名权限的账号下构建；无密钥、权限错误或公钥不匹配时停止，不生成替代身份。

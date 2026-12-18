@@ -1,0 +1,19 @@
+menu GSManager 昆山编译　1 全量（默认）　2 指定插件　3 仅 Agent 核心　4 仅 Panel　5 插件列表　0 退出
+choose 选择：
+plugins 插件 ID（多个用英文逗号分隔）：
+platform 平台 linux / windows / both [both]：
+output 输出文件夹 [latest]：
+usage 用法：./submit.sh [full | agent | panel | plugins ID[,ID...] | --list-plugins] [--platform linux|windows|both] [--output 名称] [--prepare-only | --dry-run]
+help 无参数打开菜单。--prepare-only 通过代理拉取和准备依赖但不提交；--dry-run 只预览本地参数，不联网。默认双平台全量，输出 dist/latest，同名文件替换。
+bad 参数不合法、重复或缺少值，请检查 --help 后重试。
+folder 输出名必须是字母或数字开头的单级目录名，只能包含英文、数字、点、下划线和短横线。
+resources 昆山 kshctest · 1 节点 · 16 核 · 32 GiB · 30 分钟 · glibc 2.33 独占，可能按整节点计费。
+fetch 正在通过登录节点代理拉取 GitHub 两仓 main 并核对版本…
+proxy 代理不可用。请检查登录账号的私有配置或 GSM_LOGIN_PROXY 变量，不会回退直连。
+deps 准备锁文件指定的依赖并检查离线可用性，仅补齐缓存缺项…
+ready 准备完成，未提交。计算端将使用本次快照，不再联网。
+confirm 确认上述代码可以签名并提交该作业？输入 yes 确认，其他取消：
+cancel 已取消，未提交作业。
+unknown 未取得确定的提交回执。请先按作业名核对队列和历史，勿直接重复提交。
+submitted 作业已提交，可安全退出登录终端。查看状态和日志：
+failed 登录端准备失败，未提交作业。请检查上方失败步骤，修正后重新执行。

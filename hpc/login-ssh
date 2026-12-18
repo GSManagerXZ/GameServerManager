@@ -1,0 +1,53 @@
+#!/usr/bin/perl
+# Login node only. Old Git needs GIT_SSH, not GIT_SSH_COMMAND.
+use strict;
+use warnings;
+use IO::Socket::INET;
+use IO::Select;
+use MIME::Base64 qw(encode_base64);
+
+if ($ARGV[0] ne '--connect') {
+    die "Unexpected Git host\n" unless @ARGV == 2 && $ARGV[0] =~ /\Agit\@gh-scnet-gsm-(agent|panel)\z/;
+    die "Unsafe helper path\n" unless $0 =~ m{\A/[a-zA-Z0-9_/.-]+\z};
+    exec '/usr/bin/ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+        '-o', 'ControlPath=none', '-o', "ProxyCommand=$0 --connect %h %p", @ARGV;
+    die "Cannot start SSH\n";
+}
+die "Unexpected SSH endpoint\n" unless $ARGV[1] eq 'github.com' && $ARGV[2] eq '22';
+my ($auth, $host, $port) = ($ENV{https_proxy} // '') =~ m{\Ahttp://(?:([^/\s\@]+)\@)?([a-zA-Z0-9.-]+):(\d+)/?\z};
+die "Invalid login proxy\n" unless $host && $port > 0 && $port <= 65535;
+my $sock = IO::Socket::INET->new(PeerHost => $host, PeerPort => $port, Timeout => 15)
+    or die "Cannot reach login proxy\n";
+my $header = '';
+if (defined $auth) {
+    $auth =~ s/%([a-fA-F0-9]{2})/chr(hex($1))/eg;
+    $header = 'Proxy-Authorization: Basic '.encode_base64($auth, '')."\r\n";
+}
+alarm 25;
+print $sock "CONNECT github.com:22 HTTP/1.1\r\nHost: github.com:22\r\n${header}\r\n" or die "CONNECT failed\n";
+my $reply = '';
+until ($reply =~ /\r\n\r\n\z/) {
+    die "Invalid CONNECT reply\n" unless length($reply) < 16384 && sysread($sock, my $byte, 1);
+    $reply .= $byte;
+}
+die "Proxy refused GitHub SSH CONNECT\n" unless $reply =~ m{\AHTTP/1\.[01] 200\b};
+alarm 0;
+print STDERR "GitHub SSH CONNECT accepted\n";
+my $readers = IO::Select->new(\*STDIN, $sock);
+while (my @ready = $readers->can_read()) {
+    for my $in (@ready) {
+        my $out = fileno($in) == 0 ? $sock : \*STDOUT;
+        my $n = sysread($in, my $data, 65536);
+        die "SSH relay read failed\n" unless defined $n;
+        if (!$n) {
+            exit 0 if fileno($in) != 0;
+            $readers->remove($in);
+            shutdown($sock, 1);
+            next;
+        }
+        for (my $pos = 0; $pos < $n;) {
+            my $sent = syswrite($out, $data, $n - $pos, $pos) or die "SSH relay write failed\n";
+            $pos += $sent;
+        }
+    }
+}

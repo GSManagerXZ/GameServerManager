@@ -18,7 +18,11 @@ fixture() (
     shift
     for asset in "$@"; do
         mkdir -p "$(dirname -- "$asset")"
-        printf '%s\n' "$PWD" > "$asset"
+        if [[ $asset == SOURCE.txt ]]; then
+            printf 'https://github.com/GSManagerXZ/GSM-agent/tree/%040d\nhttps://github.com/GSManagerXZ/GSM-panel/tree/%040d\n' "${REV:-1}" 2 > "$asset"
+        else
+            printf '%s\n' "$PWD" > "$asset"
+        fi
     done
     sha256sum "$@" > SHA256SUMS.txt
 )
@@ -39,6 +43,7 @@ if [[ ${PAUSE_MOVE:-} && ${3##*/} == SOURCE.txt ]]; then
     printf 'paused\n' >&7
     read -r -t 15 _ <&8 || exit 1
 fi
+if [[ ${BREAK_MOVE:-} && ${3##*/} == SHA256SUMS.txt && $3 != */backup/* ]]; then exit 12; fi
 exec "$REAL_MV" "$@"
 SH
 cat > "$test_dir/bin/flock" <<'SH'
@@ -66,11 +71,33 @@ if bash "$publish" "$test_dir/corrupt" "$dist"; then exit 1; fi
 cmp "$test_dir/second/SHA256SUMS.txt" "$out/SHA256SUMS.txt"
 (cd "$out" && sha256sum --strict -c SHA256SUMS.txt)
 
+# Merge into the same paths, including a different version of a previous plugin.
+plugin_next=plugins/windows-x86_64/gsm-plugin-example-1.2.3-windows-x86_64.zip
+REV=3 fixture delta LICENSE-GSM-agent.txt SOURCE.txt "$plugin_next"
+REV=4 fixture replace LICENSE-GSM-agent.txt SOURCE.txt "$plugin_next"
+REV=5 fixture agent LICENSE-GSM-agent.txt SOURCE.txt gsm-agent-linux-x86_64.zip
+bash "$publish" "$test_dir/delta" "$dist" latest plugins windows
+[[ -f $out/$plugin_windows && -f $out/$plugin_next ]]
+awk -v old="$plugin_windows" -v new="$plugin_next" '$2==old{exit 1} $2==new{found=1} END{if(!found)exit 1}' "$out/SHA256SUMS.txt"
+if BREAK_MOVE=1 bash "$publish" "$test_dir/replace" "$dist" latest plugins both; then exit 1; fi
+cmp "$test_dir/delta/$plugin_next" "$out/$plugin_next"
+[[ ! -e $dist/.latest.updating ]]
+bash "$publish" "$test_dir/replace" "$dist" latest plugins both
+cmp "$test_dir/replace/$plugin_next" "$out/$plugin_next"
+bash "$publish" "$test_dir/agent" "$dist" latest agent linux
+awk -v p="$plugin_next" '$2==p && $3+0==4{a=1} $2=="gsmanager-windows-x86_64.zip" && $3+0==1{b=1} $2=="gsm-agent-linux-x86_64.zip" && $3+0==5{c=1} END{exit !(a&&b&&c)}' "$out/SOURCE.txt"
+(cd "$out" && sha256sum --strict -c SHA256SUMS.txt)
+bash "$publish" "$test_dir/agent" "$dist" rc1 agent linux
+[[ ! -e $dist/rc1/gsmanager-linux-x86_64.zip ]]
+for invalid in ../outside /tmp .latest ''; do
+    if bash "$publish" "$test_dir/agent" "$dist" "$invalid" agent linux; then exit 1; fi
+done
+cp "$out/SHA256SUMS.txt" "$test_dir/verified"
 # Do not move into a linked destination, and do not change the verified batch.
 mkdir "$test_dir/linked"
 mv "$out/plugins/linux-x86_64" "$test_dir/original-linux"
 ln -s "$test_dir/linked" "$out/plugins/linux-x86_64"
 if bash "$publish" "$test_dir/first" "$dist"; then exit 1; fi
 [[ ! -e $test_dir/linked/${plugin_linux##*/} ]]
-cmp "$test_dir/second/SHA256SUMS.txt" "$out/SHA256SUMS.txt"
+cmp "$test_dir/verified" "$out/SHA256SUMS.txt"
 printf 'Latest publication checks passed.\n'
