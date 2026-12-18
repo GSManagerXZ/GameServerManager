@@ -186,10 +186,4 @@ readelf -dW executor | awk '/NEEDED/{bad=1} END{exit bad}'
 for os in linux windows; do
     (cd GSM-panel && GSM_TEST_DISTRIBUTION_OS=$os GSM_TEST_DISTRIBUTION="$work/dist/gsmanager-$os-x86_64.zip" go test ./internal/systemupgrade -run '^TestBuiltDistribution$' -count=1)
 done
-out=$project/dist/$SLURM_JOB_ID
-test ! -e "$out"
-pending=$(mktemp -d "$project/dist/.pending-$SLURM_JOB_ID.XXXXXXXX")
-cp dist/* "$pending/"
-(cd "$pending" && sha256sum -c SHA256SUMS.txt)
-mv -T "$pending" "$out"
-echo "Verified GitHub assets: $out"
+/bin/bash "$project/hpc/publish-latest.sh" "$work/dist" "$project/dist"

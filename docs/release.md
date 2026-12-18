@@ -19,7 +19,8 @@
 2. 昆山账号的所有者签名文件在工程外 `~/.gsmanager-signing/owner-release.pk8`，私有目录 `0700`、普通文件 `0600`，均须归当前用户，禁止链接。不得把密钥内容放入脚本、提交命令、日志、缓存或交付物。只允许审核过的源码与依赖在有签名权限的账号下构建；无密钥、权限错误或公钥不匹配时停止，不生成替代身份。
 3. `cache/roots.pem` 是公开 CA 集，`cache/cargo.tar` 为 Cargo registry 下的 `index` 和 `cache`，`cache/windows-crates.tar` 为按锁文件校验过的 Windows 增量 crate，`cache/go.tar` 为 Go 模块缓存 `cache` 下的 `download`。首次准备或换工具链时核实缓存来源与摘要；[工具锁](../hpc/tools.lock)固定工具链及国内下载地址。即使缓存齐备，作业仍须联网拉取代码。只在获批的提交命令中按 SCNet 规则为拉取和下载子进程提供 `online` Bash 函数；Git 使用 SSH，需验证计算节点到 GitHub 的 SSH 通路，不能仅凭 HTTP 代理可用判定成功。计算节点本地临时盘至少留 16 GiB。
 4. 按 SCNet 规则核实 `whichpartition`，使用昆山 `kshctest` 单节点、`glibc_version: "2.33"` 和 `exclusive: true`（可能整节点计费），建议 16 核、32 GiB，时限依据实测选择。每次在 `~/scnet-hpc-jobs` 下新建独立 `0700` 目录，预检绑定脚本、工具锁、配置及种子缓存摘要。作业在定义 `online` 的同一 Bash 中调用 `. "$HOME/Code/GSManager4/hpc/build.sh"`，再次拉取并核对两仓最新提交。失败、分支变化或与审批不符时停止，重新执行第 1 步；不允许用旧缓存继续。成功后只用这两个提交执行 `git archive`，不合并、不重置工作树、不中途换版本。双平台共用这一快照，在作业日志和 `SOURCE.txt` 记录两仓来源。签名和编译阶段离线。
-5. 只从 `dist/<Slurm作业号>/` 整批取回，通过 `sha256sum -c SHA256SUMS.txt` 后再交付。该目录按 GitHub Release 平铺：两份完整 ZIP、各平台适用的签名单包、`LICENSE-GSM-agent.txt`、`SOURCE.txt` 和总校验清单。Linux 文件组合含静态执行器，同一签名组合原件嵌入外包并绑定到重建的安装入口。脚本调用项目签名工具和面板 `TestBuiltDistribution` 核对两套包；取回后仍须在 Windows 核对交叉产物 `release-info`、协议描述符、签名和依赖。不得把静态校验当作安装实测。失败看对应作业日志，不以临时目录、旧批次或本机补包代替。
+5. 成功验包后覆盖 `dist/latest/` 下同路径的同名文件，不清空目录；不同名的旧文件不算本批制品。根目录保留两份完整 ZIP、`LICENSE-GSM-agent.txt`、`SOURCE.txt` 和 `SHA256SUMS.txt`，签名插件单包按平台放在 `plugins/linux-x86_64/` 和 `plugins/windows-x86_64/`。发布和取回共用 `dist/.latest.lock`：取回时持共享锁，校对清单自身摘要与对应成功作业日志一致，从清单取文件，并执行 `sha256sum -c SHA256SUMS.txt`。例如，从工程根用 `flock -s dist/.latest.lock bash -c 'cd dist/latest && sha256sum -c SHA256SUMS.txt'` 验证当前批次。若切换中途失败，不能把旧清单或部分更新当作新交付。正式 GitHub Release 的附件仍然平铺。
+6. Linux 文件组合含静态执行器，同一签名组合原件嵌入外包并绑定到重建的安装入口。脚本调用项目签名工具和面板 `TestBuiltDistribution` 核对两套包；取回后仍须在 Windows 核对交叉产物 `release-info`、协议描述符、签名和依赖。不得把静态校验当作安装实测。失败看对应作业日志，不以临时目录、旧批次或本机补包代替。
 
 ## 首次配置
 

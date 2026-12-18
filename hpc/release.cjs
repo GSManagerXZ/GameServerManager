@@ -94,6 +94,7 @@ function publish(key) {
     const source = 'SOURCE.txt';
     copy('GSM-agent/LICENSE', 'dist/' + license);
     write('dist/' + source, `Build sources (repository access required):\nhttps://github.com/GSManagerXZ/GSM-agent/tree/${process.env.AGENT_REV}\nhttps://github.com/GSManagerXZ/GSM-panel/tree/${process.env.PANEL_REV}\nSource archives are not included.\n`);
+    const assets = [license, source];
     for (const m of [linux, win]) {
         const isLinux = m === linux;
         const suffix = `${m.os}-x86_64`;
@@ -102,6 +103,8 @@ function publish(key) {
         const stage = path.resolve('suite-' + m.os);
         const base = isLinux ? payload : path.resolve('windows');
         fs.mkdirSync(stage);
+        const pluginDir = `plugins/${suffix}`;
+        fs.mkdirSync(`dist/${pluginDir}`, { recursive: true });
         const paths = obj => [...obj.files, ...obj.components.flatMap(c => c.files)].map(f => safe(f.path));
         const inner = path.join(stage, name);
         if (isLinux) sign(path.join(native, name), inner);
@@ -114,12 +117,13 @@ function publish(key) {
         for (const p of m.components.filter(c => c.kind === 'plugin')) {
             const file = `gsm-plugin-${safe(p.id)}-${safe(p.version).replaceAll('+', '-')}-${suffix}.${ext}`;
             assert(!file.includes('/'));
+            const asset = `${pluginDir}/${file}`;
             const components = [p];
             if (isLinux && p.id === 'file.manager') {
                 const executor = m.components.find(c => c.kind === 'fileExecutor' && c.id === 'gsm-file-executor');
                 assert(executor);
                 components.push(executor);
-                combo = `dist/${file}`;
+                combo = `dist/${asset}`;
             }
             const files = m.files.filter(f => f.path === 'README.md' || f.path.startsWith(`docs/${p.id}-`));
             const split = { formatVersion: 2, os: m.os, arch: m.arch, components, files };
@@ -130,7 +134,8 @@ function publish(key) {
             const raw = path.resolve('raw-' + file);
             if (isLinux) run('tar', ['--format=ustar', '-czf', raw, manifest, ...paths(split)], dir);
             else run('zip', ['-qX0', raw, manifest, ...paths(split)], dir);
-            sign(raw, `dist/${file}`);
+            sign(raw, `dist/${asset}`);
+            assets.push(asset);
         }
         const setup = isLinux ? 'gsm-setup.sh' : 'gsm-setup.exe';
         const entries = [name, setup, license, 'LICENSE-GSM-panel.txt', source];
@@ -147,11 +152,13 @@ function publish(key) {
         } else copy('win/' + setup, path.join(stage, setup));
         const list = `SHA256SUMS-${suffix}.txt`;
         write(path.join(stage, list), sums(stage, entries));
-        const suite = path.resolve('dist', `gsmanager-${suffix}.zip`);
+        const suiteName = `gsmanager-${suffix}.zip`;
+        const suite = path.resolve('dist', suiteName);
         run('zip', ['-qX0', suite, ...entries, list], stage);
         run('unzip', ['-tq', suite]);
+        assets.push(suiteName);
     }
-    write('dist/SHA256SUMS.txt', sums('dist', fs.readdirSync('dist')));
+    write('dist/SHA256SUMS.txt', sums('dist', assets));
 }
 
 if (require.main === module) {
