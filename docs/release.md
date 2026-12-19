@@ -6,7 +6,7 @@
 
 - **GitHub（默认）**：在[对应版本的 Release](https://github.com/GSManagerXZ/GSManager4/releases) 附件栏下载平台套件或单个插件，核对 `SHA256SUMS.txt`。附件始终对应该标签，私有仓库需要读取权限；RC 仍标为预发行。
 - **RainS3（可选）**：只提供一个当前版本，公开下载入口为 [Windows x86_64](https://public-files.cn-nb1.rains3.com/%E5%BC%80%E6%BA%90%E9%A1%B9%E7%9B%AE/GSManager4/latest/gsmanager-windows-x86_64.zip) 和 [Linux x86_64](https://public-files.cn-nb1.rains3.com/%E5%BC%80%E6%BA%90%E9%A1%B9%E7%9B%AE/GSManager4/latest/gsmanager-linux-x86_64.zip)。`latest/<平台>-x86_64/plugins/` 每个平台每个插件一个独立签名包，文件名不带版本。按[当前发布索引](https://public-files.cn-nb1.rains3.com/%E5%BC%80%E6%BA%90%E9%A1%B9%E7%9B%AE/GSManager4/latest/release.json)查标签、插件版本、大小和 SHA-256；`latest/RELEASE-NOTES.md` 说明本版更新。该渠道的 GitHub Release 只有发行说明，不把滚动链接当成历史版本下载；首次上传前 RainS3 链接不可用。
-- **网页升级**：Panel `0.1.9` 可直接上传外层 ZIP。可只选面板或节点插件；同时选时先核对所有所选节点成功，再交接面板。Agent 本体继续单独确认。旧面板首次更新请用外层所带签名内包或本机离线入口。详见[面板使用说明](../GSM-panel/docs/usage.md#使用完整发行包升级)。
+- **网页升级**：Panel `0.1.9` 可直接上传外层 ZIP。可只选面板或节点插件；同时选时先核对所有所选节点成功，再交接面板。Agent 本体继续单独确认。旧面板首次更新请用外层所带签名内包或本机离线入口。详见[更新公开文档](../GSM-Docs/docs-deploy/update/index.mdx)。
 - 完整套件只解开**下载的外层 ZIP**。保留同批内层签名包和安装入口在同一目录。Windows 双击 `gsm-setup.exe`，Linux 先执行 `sha256sum --check SHA256SUMS-linux-x86_64.txt`，再执行 `bash ./gsm-setup.sh`（按提示提供系统权限）。Linux 受管安装需 systemd，当前构建基线为 Ubuntu 22.04、glibc 2.35。内层 Windows 是 `.zip`、Linux 是 `.tar.gz`，不需要再解包。
 - 先备份面板数据与游戏存档，确认在途任务，再选「从离线包安装 / 更新组件」，勾选要更新的已装面板、Agent 或插件，不必逐个下载插件包。原有插件启用状态与配置按正常更新规则保留。仅更新插件时，使用同平台的签名单包与同批安装入口，或在允许网页升级的部署中按「设置 → 升级/安装插件」上传；标准部署仍只允许使用包含兼容核心的离线覆盖。Linux `file.manager` 单包含静态特权执行器，现有远程特权授权和精确包摘要要求不变。
 - 更新前留存正在使用的兼容套件；不会在 RainS3 留旧包。回退时用自己留存的该批安装入口和签名包选择回退目标。不卸载或手工删除现有服务、配置和存档；如果旧版不兼容数据库或运行状态，按该次发行说明恢复备份或先处理依赖。

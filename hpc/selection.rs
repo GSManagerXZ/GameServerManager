@@ -17,7 +17,8 @@ pub fn hpc_selection(args: &[std::ffi::OsString]) -> Result<()> {
     let bin = Path::new(&args[3]);
     let catalog: BuildManifest = read_json(&root.join("plugins/build-manifest.json"))?;
     fs::create_dir_all(output.join("docs"))?;
-    let mut files = vec![copy(output, &root.join("docs/usage.md"), "README.md")?];
+    fs::write(output.join("README.md"), PACKAGE_README)?;
+    let mut files = vec![payload(output, "README.md")?];
     let mut components = vec![];
     for arg in &args[4..] {
         let id = arg.to_str().context("Invalid ID")?;

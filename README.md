@@ -52,4 +52,4 @@ GSManager 由两部分组成：**Panel** 是你在浏览器里打开的管理界
 
 联调或打包请用 `git clone --recurse-submodules https://github.com/GSManagerXZ/GSManager4.git` 检出主仓及两个组件。有现成工作副本时，在主仓运行 `git submodule update --init --recursive`。维护配套版本时，先提交并推送组件，再更新主仓的子模块指针。
 
-[项目规则](AGENTS.md) · [面板与联动开发](GSM-panel/docs/development.md) · [Agent 独立开发](GSM-agent/docs/development.md) · [构建与发布](docs/release.md)
+[项目规则](AGENTS.md) · [部署与使用文档](GSM-Docs/docs-deploy/) · [Agent 插件开发文档](GSM-Docs/docs-agent/) · [构建与发布](docs/release.md)

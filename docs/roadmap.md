@@ -40,11 +40,11 @@
 | R0 仓库与规则 | 从主仓检出固定版本的两个独立组件；按文档接手 | 三仓远端存在；Windows、Linux 干净检出并核对 gitlink |
 | R1 框架与临时客户端 | 在标准模式填参数调用示例插件；在高级模式重现同一个真实请求 | 真 Rust + Rutis 宿主；零插件可启动；单个插件安装、热更新、同版重载、卸载、坏包回退；不重启 Agent，不影响无依赖的第二插件。见[R1 验收记录](../GSM-agent/docs/verification/r1.md) |
 | R2 统一安装/管理 | 在离线压缩包旁启动唯一入口，按清单选择安装或更新 Agent、插件；重跑同一入口进入管理 | Windows、Linux 均从同目录发行包完成离线首装、选择性更新；无包时仍能管理已安装的服务和插件。见[安装管理约束](../GSM-agent/docs/constraints/installer.md) |
-| R3a 原生 PTY（候选包已验收） | 在调试客户端使用原生终端，离开再接回原程序 | Windows/Linux 原生终端跨插件换代、Agent 退出后接回同一次运行，输入、输出和缩放实测通过。[统一使用文档](../GSM-agent/docs/usage.md#pty-handoff) |
-| R3b 进程管理（候选包主流程已验收） | 默认以普通进程启动，按实例选择原生 PTY，或在 Linux 以 Docker 镜像启动并打开容器终端 | 三种启动方式的控制与重新接回、已验证的候选和边界见[统一使用文档](../GSM-agent/docs/usage.md#process-verification)。 |
-| R4a 出站联网（候选包已验收） | 选装 Go 联网 Worker；业务插件通过 SDK 发 HTTP、WebSocket 和文件传输，按次可设限速 | 两端出站、限速、进度、插件切换和离线选装的结果见[统一使用文档](../GSM-agent/docs/usage.md#network-egress-verification)。 |
-| R4b 文件管理（候选包已验收） | 增删改查宿主文件和目录，压缩/解压常用格式；浏览器经 HTTPS 直传，下载可按次限速；节点可通过出站联网插件离线下载并取消任务 | 两端的候选包、权限及真实操作结果见[统一使用文档](../GSM-agent/docs/usage.md#file-manager)。 |
-| R4c 文件管理基础能力（已实现，双平台正式候选主流程通过） | 需要操作节点宿主文件的插件，统一依赖可独立选装的 `file.manager`，不再各自实现文件管理 | Windows、Linux 的独立 Worker 已验证读写、取消和重载；剩余补验见[统一使用文档](../GSM-agent/docs/usage.md#file-plugin-sdk)。 |
+| R3a 原生 PTY（候选包已验收） | 在调试客户端使用原生终端，离开再接回原程序 | Windows/Linux 原生终端跨插件换代、Agent 退出后接回同一次运行，输入、输出和缩放实测通过；操作见[节点与面板维护](../GSM-Docs/docs-deploy/usage/node-maintenance.mdx)。 |
+| R3b 进程管理（候选包主流程已验收） | 默认以普通进程启动，按实例选择原生 PTY，或在 Linux 以 Docker 镜像启动并打开容器终端 | 三种启动方式的控制与重新接回见[创建与管理实例](../GSM-Docs/docs-deploy/usage/manage-instances.mdx)；历史验收证据保留在 Git 记录。 |
+| R4a 出站联网（候选包已验收） | 选装 Go 联网 Worker；业务插件通过 SDK 发 HTTP、WebSocket 和文件传输，按次可设限速 | 两端出站、限速、进度、插件切换和离线选装见[流与插件间调用](../GSM-Docs/docs-agent/streams-and-bridge.mdx)；历史验收证据保留在 Git 记录。 |
+| R4b 文件管理（候选包已验收） | 增删改查宿主文件和目录，压缩/解压常用格式；浏览器经 HTTPS 直传，下载可按次限速；节点可通过出站联网插件离线下载并取消任务 | 权限、链路和真实操作说明见[实例文件管理](../GSM-Docs/docs-deploy/usage/instance-files.mdx)；历史验收证据保留在 Git 记录。 |
+| R4c 文件管理基础能力（已实现，双平台正式候选主流程通过） | 需要操作节点宿主文件的插件，统一依赖可独立选装的 `file.manager`，不再各自实现文件管理 | Windows、Linux 的独立 Worker 读写、取消与重载契约见[流与插件间调用](../GSM-Docs/docs-agent/streams-and-bridge.mdx)；历史验收证据保留在 Git 记录。 |
 
 原生 Runner 和 Docker Engine 各自持有实例。Docker 插件的主进程 TTY 复用同一个客户端终端入口和 `TerminalService/Attach`。0.3.0 异步任务的历史发行验收缺口仍见[异步任务验收记录](../GSM-agent/docs/verification/async-tasks.md)。
 
