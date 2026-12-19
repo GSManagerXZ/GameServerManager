@@ -119,30 +119,99 @@ printf '%s\n' "$project" "$mode" "$platform" "$out" "$agent" "$panel" > request
 printf '%s\n' "$selection" > selection
 (cd "$project/GSM-agent" && git archive --prefix=GSM-agent/ "$agent") > agent.tar
 (cd "$project/GSM-panel" && git archive --prefix=GSM-panel/ "$panel") > panel.tar
-msg deps
 printf 'source=%ss\n' "$SECONDS"
+source_files=(request selection build.inputs hpc/* agent.tar panel.tar)
+name=gsm-${job##*.}
+slurm() { env -i HOME="$HOME" PATH="$PATH" USER="$(id -un)" "$@"; }
+check_partition() { whichpartition | awk '$1=="kshctest" && $NF ~ /(^|,)2\.33(,|$)/ {ok=1} END{exit !ok}'; }
+submit_job() {
+    slurm sbatch --parsable --export=HOME,PATH,USER \
+        --job-name="$name" --partition=kshctest --nodes=1 --ntasks-per-node=16 --mem=32768M --time=00:30:00 \
+        --exclusive '--comment={glibcVersion:2.33}' --chdir="$job" --output="$job/build.log" --error="$job/build.log" "$@"
+}
+read_receipt() {
+    local receipt
+    receipt=$(<"$job/slurm.receipt") || return
+    [[ $receipt =~ ^([1-9][0-9]*)(\;([A-Za-z0-9_.-]+))?$ ]] || return 1
+    number=${BASH_REMATCH[1]}
+    cluster_args=()
+    if [[ -n ${BASH_REMATCH[3]:-} ]]; then cluster_args=(-M "${BASH_REMATCH[3]}"); fi
+}
+cleanup_hold() {
+    local rc=$?
+    (( BASH_SUBSHELL == 0 )) || return "$rc"
+    trap - EXIT ERR
+    trap '' INT HUP TERM
+    if ((release_attempted)); then
+        msg release_unknown >&2
+        printf 'Job ID: %s; job_name=%s\n' "$number" "$name" >&2
+    elif read_receipt; then
+        if slurm scancel "${cluster_args[@]+"${cluster_args[@]}"}" "$number"; then
+            msg cancel_requested >&2
+            printf 'Job ID: %s\n' "$number" >&2
+            exit "$rc"
+        fi
+        msg cancel_unknown >&2
+        printf 'Job ID: %s; job_name=%s\n' "$number" "$name" >&2
+    else
+        msg unknown >&2
+        printf 'job_name=%s\n' "$name" >&2
+    fi
+    exit 2
+}
+held=0
+if [[ $action == submit && $mode == full ]]; then
+    check_partition
+    sha256sum "${source_files[@]}" > source.sha256
+    source_digest=$(sha256sum source.sha256); source_digest=${source_digest%% *}
+    printf 'job_name=%s\n' "$name"
+    : > "$job/slurm.receipt"
+    release_attempted=0
+    trap cleanup_hold EXIT
+    trap 'exit 130' INT
+    trap 'exit 129' HUP
+    trap 'exit 143' TERM
+    # Bind source before dependencies exist; require the later approval manifest before building.
+    if ! submit_job --hold --wrap="printf '%s  source.sha256\n' '$source_digest' | sha256sum -c - && sha256sum -c source.sha256 && sha256sum -c approved.sha256 && sha256sum -c inputs.sha256 && exec /bin/bash hpc/offline.sh" > "$job/slurm.receipt"; then exit 2; fi
+    read_receipt || exit 2
+    held=1
+    msg held
+    printf 'Job ID: %s\n' "$number"
+    source_files=(source.sha256)
+fi
+msg deps
 started=$SECONDS
 ( . "$here/prepare.sh" )
 unset login_proxy
 printf 'dependencies=%ss\n' "$((SECONDS-started))"
-sha256sum request selection build.inputs hpc/* agent.tar panel.tar deps.tar downloads/* > inputs.sha256
+sha256sum "${source_files[@]}" deps.tar downloads/* > inputs.sha256
 digest=$(sha256sum inputs.sha256); digest=${digest%% *}
 printf 'prepare=%ss SHA256=%s\n' "$SECONDS" "$digest"
-msg ready
+if ((held)); then msg held_ready; else msg ready; fi
 [[ $action != prepare-only ]] || exit 0
-whichpartition | awk '$1=="kshctest" && $NF ~ /(^|,)2\.33(,|$)/ {ok=1} END{exit !ok}'
+if ((!held)); then check_partition; fi
 printf '%s\nmode=%s platform=%s output=%s\n%s\n' "$revs" "$mode" "$platform" "$target" "$selection"
 msg resources
-read -r -p "${text[confirm]}" answer
-[[ $answer == yes ]] || { msg cancel; exit 0; }
-trap - ERR
-name=gsm-${job##*.}
-printf 'job_name=%s\n' "$name"
+if ((held)); then prompt=confirm_release; else prompt=confirm; fi
+if ! read -r -p "${text[$prompt]}" answer || [[ $answer != yes ]]; then
+    if ((!held)); then msg cancel; fi
+    exit 0
+fi
 touch inputs.sha256
+if ((held)); then
+    printf '%s  inputs.sha256\n' "$digest" > approved.tmp
+    mv -T -- approved.tmp approved.sha256
+    release_attempted=1
+    if ! slurm scontrol "${cluster_args[@]+"${cluster_args[@]}"}" release "$number"; then exit 2; fi
+    trap - EXIT ERR INT HUP TERM
+    msg released
+    printf 'Job ID: %s\nsqueue -j %s\ntail -f %s/build.log\n' "$number" "$number" "$job"
+    exit 0
+fi
+trap - ERR
+printf 'job_name=%s\n' "$name"
 # Submit only from the user's interactive terminal. Never retry an ambiguous reply.
-if ! receipt=$(env -i HOME="$HOME" PATH="$PATH" USER="$(id -un)" sbatch --parsable --export=HOME,PATH,USER \
-    --job-name="$name" --partition=kshctest --nodes=1 --ntasks-per-node=16 --mem=32768M --time=00:30:00 \
-    --exclusive '--comment={glibcVersion:2.33}' --chdir="$job" --output="$job/build.log" --error="$job/build.log" \
+if ! receipt=$(submit_job \
     --wrap="printf '%s  inputs.sha256\\n' '$digest' | sha256sum -c - && sha256sum -c inputs.sha256 && exec /bin/bash hpc/offline.sh"); then fail unknown; fi
 number=${receipt%%;*}
 [[ $number =~ ^[0-9]+$ ]] || fail unknown
