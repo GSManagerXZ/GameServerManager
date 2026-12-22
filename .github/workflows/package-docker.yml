@@ -1,0 +1,123 @@
+name: 构建 Docker 镜像制品
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 已成功的「打包 GSManager 4」运行 ID（其 Linux 套件须与当前 main 提交同批）
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  docker-build:
+    name: 构建并保存 Docker 镜像制品
+    runs-on: ubuntu-22.04
+    environment: release-signing
+    env:
+      GSM_RELEASE_PUBLIC_KEY_HEX: ${{ vars.GSM_RELEASE_PUBLIC_KEY_HEX }}
+      GSM_STEAM_BASE: xiaozhu674/game_container:steam-games-latest
+      GSM_DOCKER_PULL: '1'
+    steps:
+      - name: 检出触发的 main 提交
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: 核对 main 上的同提交成功构建
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+          EXPECTED_COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          fail() { printf 'Docker 手动构建预检失败：%s\n' "$*" >&2; exit 1; }
+          [[ $GITHUB_REF == refs/heads/main ]] || fail '只接受从 main 手动运行；请切到 main 后重试。'
+          [[ $RUN_ID =~ ^[1-9][0-9]*$ ]] || fail 'run_id 必须是正整数。'
+          api="repos/$GITHUB_REPOSITORY"
+          workflow_id=$(gh api "$api/actions/workflows/package-release.yml" --jq '.id') ||
+            fail '无法读取 package-release 工作流。'
+          run=$(gh api "$api/actions/runs/$RUN_ID") || fail "无法读取运行 $RUN_ID 的信息。"
+          [[ $(jq -r '.workflow_id' <<<"$run") == "$workflow_id" ]] ||
+            fail '来源运行不是本仓的 package-release 工作流。'
+          [[ $(jq -r '.head_repository.full_name' <<<"$run") == "$GITHUB_REPOSITORY" ]] ||
+            fail '来源运行不属于本仓。'
+          [[ $(jq -r '.head_sha' <<<"$run") == "$EXPECTED_COMMIT" ]] ||
+            fail '来源运行的提交与本次触发的 main 提交不同。'
+          [[ $(jq -r '.status' <<<"$run") == completed && $(jq -r '.conclusion' <<<"$run") == success ]] ||
+            fail '来源运行尚未成功完成。'
+          case $(jq -r '.event' <<<"$run") in
+            push|workflow_dispatch) ;;
+            *) fail '来源运行不是标签推送或手动打包构建。' ;;
+          esac
+          jobs=$(gh api --paginate "$api/actions/runs/$RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | "\(.name)\t\(.conclusion)"') || fail '无法读取来源运行的任务结果。'
+          grep -Fxq $'打包 linux x86_64\tsuccess' <<<"$jobs" ||
+            fail '来源运行没有成功的 Linux 套件打包任务。'
+
+      - name: 下载来源运行的 Linux 套件
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: linux-x86_64
+          path: docker-input
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: 独立复核 Docker 输入套件
+        id: artifact
+        shell: bash
+        run: bash .github/scripts/check-docker-artifact.sh docker-input
+
+      - name: 生成镜像构建标识
+        id: identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          build_id=$(cat /proc/sys/kernel/random/uuid)
+          [[ $build_id =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]
+          echo "build_id=$build_id" >> "$GITHUB_OUTPUT"
+
+      - name: 用已复核 Linux 套件构建两标签镜像
+        shell: bash
+        env:
+          GSM_IMAGE_BUILD_ID: ${{ steps.identity.outputs.build_id }}
+          GSM_IMAGE_REVISION: ${{ github.sha }}
+          GSM_INPUT_ZIP: ${{ steps.artifact.outputs.zip }}
+        run: bash docker/build.sh "$GSM_INPUT_ZIP"
+
+      - name: 核对镜像标签、摘要与提交身份
+        id: images
+        shell: bash
+        env:
+          GSM_IMAGE_BUILD_ID: ${{ steps.identity.outputs.build_id }}
+          GSM_IMAGE_REVISION: ${{ github.sha }}
+        run: bash .github/scripts/check-docker-images.sh
+
+      - name: 运行隔离生产入口 smoke 检查
+        shell: bash
+        run: bash docker/smoke.sh
+
+      - name: 保存两镜像压缩归档与元数据
+        shell: bash
+        env:
+          GSM_IMAGE_BUILD_ID: ${{ steps.identity.outputs.build_id }}
+          GSM_IMAGE_REVISION: ${{ github.sha }}
+          GSM_SUITE_SHA256: ${{ steps.artifact.outputs.sha256 }}
+          GSM_FULL_ID: ${{ steps.images.outputs.full_id }}
+          GSM_PANEL_ID: ${{ steps.images.outputs.panel_id }}
+          GSM_SOURCE_RUN_ID: ${{ inputs.run_id }}
+        run: bash .github/scripts/save-docker-images.sh
+
+      - name: 上传 Docker 镜像归档（不推送仓库）
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: docker-images
+          path: docker-output/
+          if-no-files-found: error
+          compression-level: 0

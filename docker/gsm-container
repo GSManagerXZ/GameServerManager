@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+die() { printf '容器启动失败：%s\n' "$*" >&2; exit 1; }
+
+panel_volume=/var/lib/gsm-panel
+node_volume=/var/lib/gsm-node
+export GSM_PANEL_DATA_DIR=$panel_volume GSM_PANEL_IMAGE_MANAGED=true HOME=$panel_volume
+state=$node_volume/state
+agent=/opt/gsm/gsm-agent
+panel_prefix=()
+if [[ -x $agent ]]; then
+    panel_prefix=(setpriv --reuid=18600 --regid=18600 --clear-groups --no-new-privs)
+elif (( EUID != 18600 )); then
+    die '纯面板应使用镜像内置的 UID 18600，不能提权启动。'
+fi
+panel() { "${panel_prefix[@]}" gsm-panel "$@"; }
+node() { setpriv --reuid=18601 --regid=18610 --clear-groups --no-new-privs "$agent" --state "$state" "$@"; }
+
+panel_check() {
+    mountpoint -q "$panel_volume" || die '请为面板挂载独立的持久卷。'
+    [[ $(stat -c '%u:%a' "$panel_volume") == 18600:700 ]] \
+        || die '面板卷须由面板 UID 18600 持有且权限为 0700；没有改动卷。'
+}
+
+separate_volumes() {
+    local path dev root i
+    local -a devs=() roots=()
+    for path in "$panel_volume" "$node_volume" /data; do
+        read -r dev root < <(findmnt -rn -o MAJ:MIN,FSROOT --mountpoint "$path") \
+            || die "缺少独立持久挂载：$path。"
+        for i in "${!devs[@]}"; do
+            if [[ $dev == "${devs[i]}" && ( ${root%/}/ == "${roots[i]%/}/"* || ${roots[i]%/}/ == "${root%/}/"* ) ]]; then
+                die '面板、节点和游戏数据卷不能重合或相互包含；没有改动卷。'
+            fi
+        done
+        devs+=("$dev") roots+=("$root")
+    done
+}
+
+case ${1:-serve} in
+    health)
+        if [[ -x $agent ]]; then node health >/dev/null; fi
+        if [[ -n ${GSM_PANEL_HEALTH_URL:-} ]]; then
+            url=$GSM_PANEL_HEALTH_URL
+        elif [[ -n ${GSM_PANEL_TLS_CERT:-} ]]; then
+            url=https://127.0.0.1:${GSM_PANEL_LISTEN##*:}/api/v1/health
+        else
+            url=http://127.0.0.1:${GSM_PANEL_LISTEN##*:}/api/v1/health
+        fi
+        # 只读取无凭据的本机就绪接口；证书对外仍由客户端正常验证。
+        exec curl -kfsS --max-time 2 -o /dev/null -- "$url"
+        ;;
+    init-admin|reset-admin-password)
+        panel_check
+        exec "${panel_prefix[@]}" gsm-panel "$@"
+        ;;
+    serve) ;;
+    *) die '仅支持 serve、health、init-admin 和 reset-admin-password。' ;;
+esac
+panel_check
+if [[ ! -x $agent ]]; then
+    exec gsm-panel
+fi
+separate_volumes
+
+node_pid= panel_pid=
+shutdown() {
+    local code=${1:-0} pid
+    trap '' TERM INT HUP
+    for pid in "$panel_pid" "$node_pid"; do
+        [[ -z $pid ]] || kill -TERM "$pid" 2>/dev/null || true
+    done
+    for pid in "$panel_pid" "$node_pid"; do
+        if [[ -n $pid ]] && ! wait "$pid"; then code=1; fi
+    done
+    exit "$code"
+}
+trap 'shutdown 0' TERM INT
+trap 'if [[ -n $node_pid ]]; then kill -HUP "$node_pid" 2>/dev/null || true; fi' HUP
+
+digests=/opt/gsm/file-bundle-digests
+if [[ -e /run/gsm-file-bundle-digests ]]; then digests=/run/gsm-file-bundle-digests; fi
+(   # 文件执行器的连接目录和回执目录需可遍历；凭据及节点状态由 Agent 单独保护。
+    umask 022
+    exec "$agent" --state "$state" container --archive /opt/gsm/suite.tar.gz --image-id-file /opt/gsm/image-id \
+        --file-bundle-digests "$digests" --agent-uid 18601 --game-uid 18602 --executor-uid 18603 --data-gid 18610 \
+        --listen 127.0.0.1:4941 --advertise https://127.0.0.1:4941
+) &
+node_pid=$!
+
+ready=
+for ((i=0; i<90; i++)); do
+    if ready=$(node health 2>/dev/null); then break; fi
+    kill -0 "$node_pid" 2>/dev/null || { printf '容器 Agent 未就绪，请核对上方日志。\n' >&2; shutdown 1; }
+    sleep 1
+done
+if [[ -z $ready ]]; then printf '等待 Agent 就绪超时，未启动面板。\n' >&2; shutdown 1; fi
+if ! node connection-info | jq -ec --argjson node "$ready" '. + ($node | {nodeId,bootId})' \
+    | panel register-local-node; then
+    printf '登记容器节点失败，未启动面板。\n' >&2
+    shutdown 1
+fi
+
+# 直接跟踪面板进程而非后台函数的 subshell，确保停机信号到达面板。
+"${panel_prefix[@]}" gsm-panel &
+panel_pid=$!
+while :; do
+    exited=
+    status=0
+    wait -n -p exited "$node_pid" "$panel_pid" || status=$?
+    # SIGHUP 可打断 wait，但不等于子进程退出。
+    if [[ -z ${exited:-} ]] && (( status > 128 )); then continue; fi
+    printf '面板或节点入口已退出（状态 %s），停止另一组件。\n' "$status" >&2
+    shutdown 1
+done

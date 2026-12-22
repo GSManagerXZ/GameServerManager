@@ -1,0 +1,12 @@
+services:
+  gsmanager:
+    image: ${GSM_IMAGE:-xiaozhu674/gsmanager4:panel-latest}
+    stop_grace_period: 30s
+    restart: unless-stopped
+    ports:
+      - "${GSM_PANEL_PORT:-2080}:2080"
+    volumes:
+      - panel:/var/lib/gsm-panel
+
+volumes:
+  panel:
