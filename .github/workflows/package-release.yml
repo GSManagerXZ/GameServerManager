@@ -4,7 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       release_from_run:
-        description: 从已有标签构建补发 GitHub Release，填 Actions 运行 ID；留空只构建 main
+        description: 从已有标签构建补发 GitHub Release，填 Actions 运行 ID；两个输入均留空则只打包
+        type: string
+        required: false
+      docker_from_run:
+        description: 只推送已有 Docker 镜像，填成功的「构建 Docker 镜像制品」Actions 运行 ID
         type: string
         required: false
   push:
@@ -16,7 +20,7 @@ permissions:
 jobs:
   inspect:
     name: 核对发行标签与已锁定提交
-    if: github.event_name == 'push' || inputs.release_from_run == ''
+    if: github.event_name == 'push' || (inputs.release_from_run == '' && inputs.docker_from_run == '')
     runs-on: ubuntu-22.04
     outputs:
       commit: ${{ steps.ref.outputs.commit }}
@@ -319,34 +323,53 @@ jobs:
     name: 推送 Docker Hub 滚动标签
     needs: [inspect, package, docker-build]
     if: >-
-      ${{ github.event_name == 'push' && needs.inspect.outputs.stable == 'true' &&
-          needs.docker-build.result == 'success' }}
+      ${{ !cancelled() && (
+        (github.event_name == 'push' && needs.inspect.outputs.stable == 'true' && needs.docker-build.result == 'success') ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.docker_from_run != '')
+      ) }}
     runs-on: ubuntu-22.04
-    environment: release-docker
+    environment: ${{ github.event_name == 'push' && 'release-docker' || 'release-docker-manual' }}
+    permissions:
+      actions: read
+      contents: read
     concurrency:
       group: gsmanager4-docker-publish
       cancel-in-progress: false
     env:
-      GSM_IMAGE_REVISION: ${{ needs.inspect.outputs.commit }}
       GSM_RELEASE_TAG: ${{ github.ref_name }}
       GSM_RELEASE_TAG_OID: ${{ needs.inspect.outputs.tag_oid }}
     steps:
       - name: 检出本批复核脚本
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: ${{ needs.inspect.outputs.commit }}
+          ref: ${{ needs.inspect.outputs.commit || github.sha }}
           fetch-depth: 0
           persist-credentials: false
+
+      - name: 核对手动发布的 Docker 构建来源
+        id: source
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.docker_from_run }}
+          RELEASE_FROM_RUN: ${{ inputs.release_from_run }}
+        run: bash .github/scripts/check-docker-publish-run.sh
 
       - name: 下载本批 Docker 镜像归档
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: docker-images
           path: docker-output
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.docker_from_run || github.run_id }}
+          github-token: ${{ github.event_name == 'workflow_dispatch' && github.token || '' }}
 
       - name: 复核归档摘要并加载两镜像
         id: load
         shell: bash
+        env:
+          GSM_IMAGE_REVISION: ${{ needs.inspect.outputs.commit || steps.source.outputs.commit }}
         run: |
           set -euo pipefail
           fail() { printf 'Docker 推送预检失败：%s\n' "$*" >&2; exit 1; }
@@ -368,9 +391,11 @@ jobs:
         shell: bash
         env:
           GSM_IMAGE_BUILD_ID: ${{ steps.load.outputs.build_id }}
+          GSM_IMAGE_REVISION: ${{ needs.inspect.outputs.commit || steps.source.outputs.commit }}
         run: bash .github/scripts/check-docker-images.sh
 
       - name: 核对远程附注标签未变
+        if: github.event_name == 'push'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -385,6 +410,8 @@ jobs:
 
       - name: 确认本次推送不会回滚线上滚动标签
         shell: bash
+        env:
+          GSM_IMAGE_REVISION: ${{ needs.inspect.outputs.commit || steps.source.outputs.commit }}
         run: bash .github/scripts/check-docker-rollout.sh
 
       - name: 登录 Docker Hub
@@ -418,7 +445,7 @@ jobs:
     if: >-
       ${{ !cancelled() && (
         (github.event_name == 'push' && needs.inspect.outputs.destination == 'github' && needs.package.result == 'success') ||
-        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_from_run != '')
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_from_run != '' && inputs.docker_from_run == '')
       ) }}
     runs-on: ubuntu-22.04
     concurrency:
