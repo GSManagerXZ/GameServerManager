@@ -26,6 +26,14 @@ for tag in panel-latest latest; do
         sleep 1
     done
     (( ready )) || { printf '镜像 %s 未通过正式入口就绪检查。\n' "$tag" >&2; exit 1; }
+    if [[ $tag == latest ]]; then
+        docker exec "$container" bash -ec '
+            ! command -v java && ! command -v javac && [[ ! -e /opt/gsm/jdk && ! -v GSM_CONTAINER_JDK_ROOT ]] || exit 1
+            test -x /opt/steamcmd/steamcmd.sh && test ! -S /var/run/docker.sock || exit 1
+            jq -e '\'' .plugins | has("java.runtime") and has("process.native") and (has("process.docker") | not) '\'' \
+                /var/lib/gsm-node/state/active-plugins.json >/dev/null
+        ' || { printf '一体镜像的 JDK、SteamCMD 或默认插件装配与预期不符。\n' >&2; exit 1; }
+    fi
     docker stop -t 90 "$container" >/dev/null
     [[ $(docker inspect --format '{{.State.ExitCode}}' "$container") == 0 ]] \
         || { printf '镜像 %s 未正常停机。\n' "$tag" >&2; exit 1; }

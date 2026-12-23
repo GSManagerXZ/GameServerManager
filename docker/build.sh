@@ -15,7 +15,7 @@ temp=$(mktemp -d)
 trap 'rm -rf -- "$temp"' EXIT
 ctx=$temp/context
 mkdir "$ctx"
-cp "$src"/{Dockerfile,gsm-container,register-jdk} "$ctx/"
+cp "$src"/{Dockerfile,gsm-container} "$ctx/"
 
 zip_entry() {
     # 只读指定条目的字节，不将归档路径作为写入路径，也不接受重复条目。
@@ -82,9 +82,7 @@ options=(--platform linux/amd64 --network "${GSM_BUILD_NETWORK:-default}"
     --build-arg "GSM_IMAGE_REVISION=${GSM_IMAGE_REVISION:-}"
     --build-arg "GSM_IMAGE_BUILD_ID=$image_id"
     --build-arg "GSM_PANEL_BASE=${GSM_PANEL_BASE:-debian:trixie-slim}"
-    --build-arg "GSM_STEAM_BASE=${GSM_STEAM_BASE:-xiaozhu674/game_container:steam-games-latest}"
-    --build-arg "GSM_JDK21_BASE=${GSM_JDK21_BASE:-eclipse-temurin:21-jdk-noble}"
-    --build-arg "GSM_JDK25_BASE=${GSM_JDK25_BASE:-eclipse-temurin:25-jdk-noble}")
+    --build-arg "GSM_STEAM_BASE=${GSM_STEAM_BASE:-xiaozhu674/game_container:steam-games-latest}")
 if [[ ${GSM_DOCKER_PULL:-0} == 1 ]]; then options+=(--pull); fi
 repo=xiaozhu674/gsmanager4
 docker build "${options[@]}" --target panel --tag "$repo:panel-latest" "$ctx"
