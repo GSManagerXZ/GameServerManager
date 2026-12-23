@@ -3,8 +3,12 @@ name: 打包 GSManager 4
 on:
   workflow_dispatch:
     inputs:
+      publish_docker:
+        description: 构建并推送 Docker Hub 镜像；取消勾选则只打包二进制，不影响下方按运行 ID 补发
+        type: boolean
+        default: true
       release_from_run:
-        description: 从已有标签构建补发 GitHub Release，填 Actions 运行 ID；两个输入均留空则只打包
+        description: 从已有标签构建补发 GitHub Release，填 Actions 运行 ID；正常构建时留空
         type: string
         required: false
       docker_from_run:
@@ -247,8 +251,10 @@ jobs:
     name: 构建 Docker 镜像
     needs: [inspect, package]
     if: >-
-      ${{ github.event_name == 'push' && needs.package.result == 'success' &&
-          needs.inspect.outputs.stable == 'true' }}
+      ${{ needs.package.result == 'success' && (
+        (github.event_name == 'push' && needs.inspect.outputs.stable == 'true') ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_docker)
+      ) }}
     runs-on: ubuntu-22.04
     environment: release-signing
     env:
@@ -321,10 +327,10 @@ jobs:
 
   docker-publish:
     name: 推送 Docker Hub 滚动标签
-    needs: [inspect, package, docker-build]
+    needs: [inspect, docker-build]
     if: >-
       ${{ !cancelled() && (
-        (github.event_name == 'push' && needs.inspect.outputs.stable == 'true' && needs.docker-build.result == 'success') ||
+        needs.docker-build.result == 'success' ||
         (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.docker_from_run != '')
       ) }}
     runs-on: ubuntu-22.04
@@ -348,7 +354,7 @@ jobs:
 
       - name: 核对手动发布的 Docker 构建来源
         id: source
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && inputs.docker_from_run != ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -363,7 +369,7 @@ jobs:
           path: docker-output
           repository: ${{ github.repository }}
           run-id: ${{ inputs.docker_from_run || github.run_id }}
-          github-token: ${{ github.event_name == 'workflow_dispatch' && github.token || '' }}
+          github-token: ${{ github.event_name == 'workflow_dispatch' && inputs.docker_from_run != '' && github.token || '' }}
 
       - name: 复核归档摘要并加载两镜像
         id: load
@@ -422,7 +428,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ -n $DOCKERHUB_USERNAME && -n $DOCKERHUB_TOKEN ]] || {
-            echo '缺少 Docker Hub 凭据：请在 release-docker 环境配置 GSM_DOCKERHUB_USERNAME 与 GSM_DOCKERHUB_TOKEN 后重试。' >&2
+            echo '缺少 Docker Hub 凭据：请为本任务使用的发布环境配置 GSM_DOCKERHUB_USERNAME 与 GSM_DOCKERHUB_TOKEN 后重试。' >&2
             exit 1
           }
           printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USERNAME" --password-stdin

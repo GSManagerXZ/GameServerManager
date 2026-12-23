@@ -5,7 +5,7 @@ fail() { printf '发行预检失败：%s\n' "$*" >&2; exit 1; }
 
 commit=$(git rev-parse --verify 'HEAD^{commit}')
 if [[ ${GITHUB_EVENT_NAME:?} == workflow_dispatch ]]; then
-    [[ ${GITHUB_REF:?} == refs/heads/main ]] || fail '手动构建只接受 main，不会公开发行。'
+    [[ ${GITHUB_REF:?} == refs/heads/main ]] || fail '手动构建只接受 main；请切到 main 后重试。'
     printf 'commit=%s\n' "$commit" >> "${GITHUB_OUTPUT:?}"
     exit
 fi

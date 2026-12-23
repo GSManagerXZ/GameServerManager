@@ -59,7 +59,7 @@ cd "$HOME/Code/GSManager4/hpc"
 2. 主仓 Actions 仓库变量 `GSM_RELEASE_DESTINATION` 留空或设为 `github` 时，标签构建只发布 GitHub Release；设为 `rains3` 才启用原对象存储流程，两个渠道不会同时写入。只在启用 RainS3 时需要 `release-publishing` 环境，且只放行受信标签。保留环境 Secrets `GSM_S3_ACCESS_KEY_ID`、`GSM_S3_SECRET_ACCESS_KEY`、变量 `GSM_S3_REGION=rainyun`（参见[雨云 SDK 示例](https://www.rainyun.com/docs/products/ros/practice/nodejs)）。为发布身份授予 `public-files` 桶下 `开源项目/GSManager4/latest/` 的读写权限，不授予删除或其他前缀权限。签名 `HEAD` 应对缺失键返回 404；生产首发前在隔离前缀验证 `If-None-Match: *` 和 `If-Match` 能拒绝冲突，不用无条件写代替。推送发行标签的权限只给负责发布的人，禁止移动和删除已发布标签。
 3. 工作流按锁定的精确提交构建，不检测匿名源码可见性，也不上传源码归档。`SOURCE.txt` 和 RainS3 索引的 `agentSourceUrl` 只标明构建来源，可能需仓库权限。分发授权、第三方许可和随包声明由发行负责人按实际授权处理；签名不代替许可核验。
 4. RainS3 如启用对象版本化，应按发行前缀为非当前版本配置生命周期。恢复自动发布前核对任何手动写入的 `latest/` 对象，包括索引、精确键、摘要及 `gsm-tag` 元数据；不要用无条件覆盖或批量删除解决冲突。
-5. 正式 Docker 标签另用 `release-docker` 环境，只放行受信正式 Git 标签。只发布已有镜像时用独立的 `release-docker-manual` 环境，只放行 `main` 分支。分别为需要用到的环境配置 Secrets `GSM_DOCKERHUB_USERNAME`、`GSM_DOCKERHUB_TOKEN`，令牌只授予目标仓库所需的写入权限。Docker 构建阶段只读取 `release-signing` 的发行公钥，不拿签名私钥或 Docker Hub 凭据。
+5. 正式 Docker 标签另用 `release-docker` 环境，只放行受信正式 Git 标签。手动运行的 Docker 推送（默认构建后推送或复用已有镜像）用独立的 `release-docker-manual` 环境，只放行 `main` 分支。分别为需要用到的环境配置 Secrets `GSM_DOCKERHUB_USERNAME`、`GSM_DOCKERHUB_TOKEN`，令牌只授予目标仓库所需的写入权限。Docker 构建阶段只读取 `release-signing` 的发行公钥，不拿签名私钥或 Docker Hub 凭据。
 
 ## 发起一次发行
 
@@ -67,15 +67,15 @@ cd "$HOME/Code/GSManager4/hpc"
 2. 准备 UTF-8 中文发行说明，至少有 `## 本次更新` 和 `## 如何更新` 两节。列清用户可见变更、对应组件或插件、应更新的目标及平台；写明完整包覆盖步骤、插件单包适用条件、备份、是否重启及可行的回退方法。不能用自动生成的提交列表替代。与负责人核对范围、锁定提交、发布标签、制品，以及将自动触发的主仓「打包 GSManager 4」工作流。
 3. 将工作流及锁定指针先推到 `main`。获准后在该提交创建附注标签，保留说明的 Markdown 标题，例如 `git tag --annotate --cleanup=verbatim --file /path/to/release-notes.md v4.0.0-rc.1 <已确认提交>`，再 `git push origin refs/tags/v4.0.0-rc.1`。正式版标签格式为 `vMAJOR.MINOR.PATCH`，预发行用 `vMAJOR.MINOR.PATCH-rc.N`。不要预先创建 GitHub Release，也不要批量推送发布标签。
 4. 「打包 GSManager 4」校验标签、锁定提交和同批双平台制品。默认先创建 GitHub Release 草稿，附件大小和 SHA-256 全部匹配后才发布；RainS3 渠道则先上传、回读公网制品和索引，再创建 GitHub 说明页。Git 标签不改写组件各自的版本。
-5. 手动选择 `main` 并将两个输入均留空，只构建 Actions Artifacts。经批准补发 GitHub 附件时，填原标签构建的 Actions 运行 ID，例如 `gh workflow run package-release.yml --ref main -f release_from_run=<运行ID>`。要求原标签预检及两平台打包成功、原制品仍在、标签未变。补发不会重编、不会推标签、不会访问 RainS3，也不会覆盖不同内容的同标签附件。
+5. **手动默认构建并推送镜像：** 在「打包 GSManager 4」中选 `main`，保留 `publish_docker` 勾选、两个运行 ID 留空（CLI：`gh workflow run package-release.yml --ref main`）。先打包 Windows 和 Linux x86_64，再用同批 Linux 套件构建两个 Docker 镜像，验包和冒烟检查通过后推送 Docker Hub。二进制仍只上传到 Actions Artifacts，不创建 Git 标签或 GitHub Release，不写 RainS3。只需要二进制时取消勾选（CLI：`-f publish_docker=false`）。经批准补发 GitHub 附件时，只填原标签构建的运行 ID，例如 `gh workflow run package-release.yml --ref main -f release_from_run=<运行ID>`。要求原标签预检及两平台打包成功、原制品仍在、标签未变。补发不受 `publish_docker` 默认值影响，不会重编、推送 Docker 镜像或访问 RainS3，也不会覆盖不同内容的同标签附件。
 6. 发布失败先查原运行和线上对象，禁止移动标签、覆盖同标签不同字节，或用旧版本覆盖 RainS3 新版本。RainS3 多个对象不能原子切换；下载摘要与索引不符时不要安装。在 RainS3 模式下经批准重跑失败任务须复用同批制品；手动上传后先核对对象，再决定是否恢复自动发布。
-7. **只推送 Docker 镜像：** 先从 `main` 运行「构建 Docker 镜像制品」，输入与该提交相同且已成功的 Linux 打包运行 ID。构建及冒烟检查通过后，在「打包 GSManager 4」中选 `main`，只填 `docker_from_run` 为 Docker **构建**的运行 ID（URL `/actions/runs/` 后面的数字，不是 `#` 后的序号）。例如 `gh workflow run package-release.yml --ref main -f docker_from_run=<Docker构建运行ID>`。这只复用现成镜像归档，重新核对摘要、提交和线上新旧顺序后推送 `latest`、`panel-latest`；不重编、不创建 Git 标签或 GitHub Release。两个标签依次推送，失败时须先核对线上实际结果。
+7. **只推送已有 Docker 镜像：** 先从 `main` 运行「构建 Docker 镜像制品」，输入与该提交相同且已成功的 Linux 打包运行 ID。构建及冒烟检查通过后，在「打包 GSManager 4」中选 `main`，只填 `docker_from_run` 为 Docker **构建**的运行 ID（URL `/actions/runs/` 后面的数字，不是 `#` 后的序号）。例如 `gh workflow run package-release.yml --ref main -f docker_from_run=<Docker构建运行ID>`。这只复用现成镜像归档，重新核对摘要、提交和线上新旧顺序后推送 `latest`、`panel-latest`；不重编、不创建 Git 标签或 GitHub Release。两个标签依次推送，失败时须先核对线上实际结果。
 
 **签名与封套：** 外层 ZIP 不是签名主体；签名内包按 ZIP Store 保留原字节。Linux 外层另在 `web-upgrade/file-components-linux-x86_64.tar.gz` 中保留同批签名 `file.manager` 独立包的原件（包含执行器），不另发附件。签名后从组合原件取得 SHA-256，只重建使用该摘要及发行公钥的 Linux 安装入口，不把私钥带入重编；脚本重新核对入口和套件摘要。旧套件没有此组合仍兼容补发；不能把其他批次组合放入当前套件或在网页写入节点信任。
 
 ## 构建和发布 Docker 镜像
 
-- **正式标签** `vMAJOR.MINOR.PATCH` 才联动构建并推送 `xiaozhu674/gsmanager4:latest`、`:panel-latest`，首版为 `linux/amd64`。输入是同一运行已验签的 Linux 分发套件；RC 仍发布离线制品，不覆盖滚动标签。
+- **`main` 手动默认运行和正式标签** `vMAJOR.MINOR.PATCH` 都会联动构建并推送 `xiaozhu674/gsmanager4:latest`、`:panel-latest`（`linux/amd64`）。输入是同一运行已验签的 Linux 分发套件；RC 仍只发布离线制品，不覆盖滚动标签。
 - **手动仅验证镜像**用「构建 Docker 镜像制品」工作流，在 `main` 填入同提交、已成功的「打包 GSManager 4」运行 ID。它复用已有 Linux 制品，不触发 Windows 构建、不重新签名、不推送标签或发布 GitHub Release。用构建产出的 `docker-images` 制品核对归档和两镜像 ID。
 - **本机仅构建**：在 Linux 配置项目原有发行公钥 `GSM_RELEASE_PUBLIC_KEY_HEX`，运行 `bash docker/build.sh <gsmanager-linux-x86_64.zip>`；不需要私钥。可用 `GSM_STEAM_BASE` 指定实际同源 Steam 基础镜像的完整引用；省略仓库时交给 Docker 自己解析。`bash docker/smoke.sh` 用无网络、无端口映射的独立容器检查两个镜像正式入口的启动、健康和停机。
 - 正式推送前核对远程标签未变和线上镜像提交来源，防止旧运行覆盖新镜像。OCI 仓库不能原子地更新两个标签；若部分成功，先按同批元数据核对现有标签，再按批准的原运行修复，不用不同镜像代替同批制品。用户启动、镜像更新与文件卷说明见 [Docker 部署](../GSM-Docs/docs-deploy/install/docker.mdx)。
