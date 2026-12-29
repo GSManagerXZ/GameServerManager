@@ -55,7 +55,7 @@ cd "$HOME/Code/GSManager4/hpc"
 
 ## 首次配置
 
-1. 在主仓设置 `release-signing`：保留 `main` 的 Branch 规则，增加受信标签的 Tag 规则（首发建议精确匹配 `v4.0.0-rc.1`；后续按发布计划放行）。变量 `GSM_RELEASE_PUBLIC_KEY_HEX` 是现有所有者 Ed25519 原始公钥（64 位十六进制）；Secret `GSM_RELEASE_SIGNING_KEY_BASE64` 是同一所有者的 PKCS#8 DER 私钥的单行 Base64。Base64 不是加密，不能将其写入源码或日志。构建需要 `GSM_SUBMODULE_READ_TOKEN` 时，只授予读取相应私有仓库的权限。
+1. 在主仓设置 `release-signing`：保留 `main` 的 Branch 规则，增加受信标签的 Tag 规则（按发布计划逐个放行）。变量 `GSM_RELEASE_PUBLIC_KEY_HEX` 是现有所有者 Ed25519 原始公钥（64 位十六进制）；Secret `GSM_RELEASE_SIGNING_KEY_BASE64` 是同一所有者的 PKCS#8 DER 私钥的单行 Base64。Base64 不是加密，不能将其写入源码或日志。Agent 和 Panel 均为公开仓库时，工作流使用 GitHub 内置令牌检出，无需配置 `GSM_SUBMODULE_READ_TOKEN`。只有组件转为私有时才需要提供相应仓库的只读令牌。
 2. 主仓 Actions 仓库变量 `GSM_RELEASE_DESTINATION` 留空或设为 `github` 时，标签构建只发布 GitHub Release；设为 `rains3` 才启用原对象存储流程，两个渠道不会同时写入。只在启用 RainS3 时需要 `release-publishing` 环境，且只放行受信标签。保留环境 Secrets `GSM_S3_ACCESS_KEY_ID`、`GSM_S3_SECRET_ACCESS_KEY`、变量 `GSM_S3_REGION=rainyun`（参见[雨云 SDK 示例](https://www.rainyun.com/docs/products/ros/practice/nodejs)）。为发布身份授予 `public-files` 桶下 `开源项目/GSManager4/latest/` 的读写权限，不授予删除或其他前缀权限。签名 `HEAD` 应对缺失键返回 404；生产首发前在隔离前缀验证 `If-None-Match: *` 和 `If-Match` 能拒绝冲突，不用无条件写代替。推送发行标签的权限只给负责发布的人，禁止移动和删除已发布标签。
 3. 工作流按锁定的精确提交构建，不检测匿名源码可见性，也不上传源码归档。`SOURCE.txt` 和 RainS3 索引的 `agentSourceUrl` 只标明构建来源，可能需仓库权限。分发授权、第三方许可和随包声明由发行负责人按实际授权处理；签名不代替许可核验。
 4. RainS3 如启用对象版本化，应按发行前缀为非当前版本配置生命周期。恢复自动发布前核对任何手动写入的 `latest/` 对象，包括索引、精确键、摘要及 `gsm-tag` 元数据；不要用无条件覆盖或批量删除解决冲突。

@@ -58,9 +58,16 @@ GSManager 由两部分组成：**Panel** 是你在浏览器里打开的管理界
 <details>
 <summary><strong>参与开发和构建</strong></summary>
 
-本仓保存构建与发布流程、跨组件规则及子模块指针。Panel、Agent 和文档子仓目前需要单独的读取权限。仅安装或使用 GSManager 无需克隆仓库。
+本仓保存构建与发布流程、跨组件规则及子模块指针。仅安装或使用 GSManager 无需克隆仓库。
 
-已有子仓权限的开发者可执行：
+| 公开仓库 | 从这里开始 |
+| :--- | :--- |
+| [GSM-panel](https://github.com/GSManagerXZ/GSM-panel) | Web 管理面板、用户权限与实例管理 |
+| [GSM-agent](https://github.com/GSManagerXZ/GSM-agent) | 节点程序、插件 SDK 与安装工具 |
+| [GSM-Docs](https://github.com/GSManagerXZ/GSM-Docs) | 部署、使用和插件开发文档 |
+| [Game_container](https://github.com/GSManagerXZ/Game_container) | 游戏运行环境镜像 |
+
+一次克隆主仓和全部配套组件，无需个人访问令牌：
 
 ```bash
 git clone --recurse-submodules https://github.com/GSManagerXZ/GameServerManager.git
