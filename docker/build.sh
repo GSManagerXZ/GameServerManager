@@ -84,6 +84,6 @@ options=(--platform linux/amd64 --network "${GSM_BUILD_NETWORK:-default}"
     --build-arg "GSM_PANEL_BASE=${GSM_PANEL_BASE:-debian:trixie-slim}"
     --build-arg "GSM_STEAM_BASE=${GSM_STEAM_BASE:-xiaozhu674/game_container:steam-games-latest}")
 if [[ ${GSM_DOCKER_PULL:-0} == 1 ]]; then options+=(--pull); fi
-repo=xiaozhu674/gsmanager4
+repo=xiaozhu674/gameservermanager
 docker build "${options[@]}" --target panel --tag "$repo:panel-latest" "$ctx"
 docker build "${options[@]}" --target all-in-one --tag "$repo:latest" "$ctx"

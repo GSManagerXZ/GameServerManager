@@ -437,8 +437,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          docker push xiaozhu674/gsmanager4:panel-latest
-          docker push xiaozhu674/gsmanager4:latest
+          docker push xiaozhu674/gameservermanager:panel-latest
+          docker push xiaozhu674/gameservermanager:latest
 
       - name: 退出 Docker Hub
         if: always()

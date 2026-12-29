@@ -17,7 +17,7 @@ trap cleanup EXIT
 for tag in panel-latest latest; do
     container=$prefix-$tag
     docker run --detach --pull never --name "$container" --network none \
-        "xiaozhu674/gsmanager4:$tag" >/dev/null
+        "xiaozhu674/gameservermanager:$tag" >/dev/null
     created+=("$container")
     ready=0
     for ((i=0; i<60; i++)); do

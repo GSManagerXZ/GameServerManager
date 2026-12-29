@@ -4,7 +4,7 @@
 
 ## 下载、升级及回退
 
-- **GitHub（默认）**：在[对应版本的 Release](https://github.com/GSManagerXZ/GSManager4/releases) 附件栏下载平台套件或单个插件，核对 `SHA256SUMS.txt`。附件始终对应该标签，私有仓库需要读取权限；RC 仍标为预发行。
+- **GitHub（默认）**：在[对应版本的 Release](https://github.com/GSManagerXZ/GameServerManager/releases) 附件栏下载平台套件或单个插件，核对 `SHA256SUMS.txt`。附件始终对应该标签；RC 仍标为预发行。迁移保留的历史标签不代表已经发布附件。
 - **RainS3（可选）**：只提供一个当前版本，公开下载入口为 [Windows x86_64](https://public-files.cn-nb1.rains3.com/%E5%BC%80%E6%BA%90%E9%A1%B9%E7%9B%AE/GSManager4/latest/gsmanager-windows-x86_64.zip) 和 [Linux x86_64](https://public-files.cn-nb1.rains3.com/%E5%BC%80%E6%BA%90%E9%A1%B9%E7%9B%AE/GSManager4/latest/gsmanager-linux-x86_64.zip)。`latest/<平台>-x86_64/plugins/` 每个平台每个插件一个独立签名包，文件名不带版本。按[当前发布索引](https://public-files.cn-nb1.rains3.com/%E5%BC%80%E6%BA%90%E9%A1%B9%E7%9B%AE/GSManager4/latest/release.json)查标签、插件版本、大小和 SHA-256；`latest/RELEASE-NOTES.md` 说明本版更新。该渠道的 GitHub Release 只有发行说明，不把滚动链接当成历史版本下载；首次上传前 RainS3 链接不可用。
 - **网页升级**：Panel `0.1.9` 可直接上传外层 ZIP。可只选面板或节点插件；同时选时先核对所有所选节点成功，再交接面板。Agent 本体继续单独确认。旧面板首次更新请用外层所带签名内包或本机离线入口。详见[更新公开文档](../GSM-Docs/docs-deploy/update/index.mdx)。
 - 完整套件只解开**下载的外层 ZIP**。保留同批内层签名包和安装入口在同一目录。Windows 双击 `gsm-setup.exe`，Linux 先执行 `sha256sum --check SHA256SUMS-linux-x86_64.txt`，再执行 `bash ./gsm-setup.sh`（按提示提供系统权限）。Linux 受管安装需 systemd，当前构建基线为 Ubuntu 22.04、glibc 2.35。内层 Windows 是 `.zip`、Linux 是 `.tar.gz`，不需要再解包。
@@ -75,7 +75,8 @@ cd "$HOME/Code/GSManager4/hpc"
 
 ## 构建和发布 Docker 镜像
 
-- **`main` 手动默认运行和正式标签** `vMAJOR.MINOR.PATCH` 都会联动构建并推送 `xiaozhu674/gsmanager4:latest`、`:panel-latest`（`linux/amd64`）。输入是同一运行已验签的 Linux 分发套件；RC 仍只发布离线制品，不覆盖滚动标签。
+- **`main` 手动默认运行和正式标签** `vMAJOR.MINOR.PATCH` 都会联动构建并推送 `xiaozhu674/gameservermanager:latest`、`:panel-latest`（`linux/amd64`）。输入是同一运行已验签的 Linux 分发套件；RC 仍只发布离线制品，不覆盖滚动标签。
+- **新镜像仓首次发布前**，先确认现有 `latest` 的用途和使用者。旧镜像缺少可核验的 OCI 来源或提交时，滚动发布会停止，不会覆盖旧标签。此时手动构建请取消 `publish_docker`。仅更改推送地址不会迁移已有镜像；两种新镜像都发布并核验后，再通过 `GSM_IMAGE` 切换 Compose 的拉取地址。
 - **手动仅验证镜像**用「构建 Docker 镜像制品」工作流，在 `main` 填入同提交、已成功的「打包 GSManager 4」运行 ID。它复用已有 Linux 制品，不触发 Windows 构建、不重新签名、不推送标签或发布 GitHub Release。用构建产出的 `docker-images` 制品核对归档和两镜像 ID。
 - **本机仅构建**：在 Linux 配置项目原有发行公钥 `GSM_RELEASE_PUBLIC_KEY_HEX`，运行 `bash docker/build.sh <gsmanager-linux-x86_64.zip>`；不需要私钥。可用 `GSM_STEAM_BASE` 指定实际同源 Steam 基础镜像的完整引用；省略仓库时交给 Docker 自己解析。`bash docker/smoke.sh` 用无网络、无端口映射的独立容器检查两个镜像正式入口的启动、健康和停机。
 - 正式推送前核对远程标签未变和线上镜像提交来源，防止旧运行覆盖新镜像。OCI 仓库不能原子地更新两个标签；若部分成功，先按同批元数据核对现有标签，再按批准的原运行修复，不用不同镜像代替同批制品。用户启动、镜像更新与文件卷说明见 [Docker 部署](../GSM-Docs/docs-deploy/install/docker.mdx)。

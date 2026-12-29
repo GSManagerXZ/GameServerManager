@@ -24,8 +24,8 @@ done
 mkdir -p docker-output
 archive=docker-output/gsmanager4-docker-images.tar.gz
 docker save \
-    xiaozhu674/gsmanager4:latest \
-    xiaozhu674/gsmanager4:panel-latest | gzip -1 > "$archive"
+    xiaozhu674/gameservermanager:latest \
+    xiaozhu674/gameservermanager:panel-latest | gzip -1 > "$archive"
 gzip -t "$archive"
 bytes=$(stat -c '%s' "$archive")
 archive_sha256=$(sha256sum "$archive" | cut -d ' ' -f 1)
@@ -49,8 +49,8 @@ jq -n \
         bytes: ($bytes | tonumber)
       },
       images: {
-        full: { reference: "xiaozhu674/gsmanager4:latest", id: $fullId },
-        panel: { reference: "xiaozhu674/gsmanager4:panel-latest", id: $panelId }
+        full: { reference: "xiaozhu674/gameservermanager:latest", id: $fullId },
+        panel: { reference: "xiaozhu674/gameservermanager:panel-latest", id: $panelId }
       }
     }' > docker-output/docker-metadata.json
 printf '已保存 Docker 镜像归档 %s（SHA-256 %s，来源运行 %s）。\n' "$archive" "$archive_sha256" "$source_run_id"

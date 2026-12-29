@@ -10,8 +10,8 @@ for tool in curl jq git mktemp; do
     command -v "$tool" >/dev/null || fail "缺少 $tool，无法确认线上滚动标签的新旧顺序。"
 done
 
-repo=xiaozhu674/gsmanager4
-expected_source=https://github.com/GSManagerXZ/GSManager4
+repo=xiaozhu674/gameservermanager
+expected_source=https://github.com/GSManagerXZ/GameServerManager
 tmp=$(mktemp -d) || fail '无法创建本地保护检查临时目录。'
 trap 'rm -rf -- "$tmp"' EXIT
 

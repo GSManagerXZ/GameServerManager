@@ -3,7 +3,7 @@ ARG GSM_STEAM_BASE=xiaozhu674/game_container:steam-games-latest
 
 FROM ${GSM_PANEL_BASE} AS panel
 ARG GSM_IMAGE_REVISION
-LABEL org.opencontainers.image.source="https://github.com/GSManagerXZ/GSManager4" \
+LABEL org.opencontainers.image.source="https://github.com/GSManagerXZ/GameServerManager" \
       org.opencontainers.image.revision="${GSM_IMAGE_REVISION}" \
       org.opencontainers.image.title="GSManager 4 Panel"
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl mount \
@@ -25,7 +25,7 @@ HEALTHCHECK --interval=10s --timeout=8s --start-period=90s CMD ["/usr/local/bin/
 FROM ${GSM_STEAM_BASE} AS all-in-one
 ARG GSM_IMAGE_REVISION
 ARG GSM_IMAGE_BUILD_ID
-LABEL org.opencontainers.image.source="https://github.com/GSManagerXZ/GSManager4" \
+LABEL org.opencontainers.image.source="https://github.com/GSManagerXZ/GameServerManager" \
       org.opencontainers.image.revision="${GSM_IMAGE_REVISION}" \
       org.opencontainers.image.title="GSManager 4 Panel + Agent" \
       io.gsmanager.image.build-id="${GSM_IMAGE_BUILD_ID}"
