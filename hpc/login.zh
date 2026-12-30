@@ -1,14 +1,25 @@
-menu GSManager 昆山编译　1 全量（默认）　2 指定插件　3 仅 Agent 核心　4 仅 Panel　5 插件列表　0 退出
+menu GSManager 昆山编译　1 全量（默认）　2 指定插件　3 仅 Agent 核心　4 仅 Panel　5 插件列表　6 标签发行（编译并上传雨云）　0 退出
 choose 选择：
 plugins 插件 ID（多个用英文逗号分隔）：
 platform 平台 linux / windows / both [both]：
 output 输出文件夹 [latest]：
-usage 用法：./submit.sh [full | agent | panel | plugins ID[,ID...] | --list-plugins] [--platform linux|windows|both] [--output 名称] [--prepare-only | --dry-run]
+usage 用法：./submit.sh [full | agent | panel | plugins ID[,ID...] | release 标签 | --list-plugins] [--platform linux|windows|both] [--output 名称] [--prepare-only | --dry-run]；断线后：./submit.sh --resume-release 原绝对作业目录
 help 无参数打开菜单。--prepare-only 通过代理拉取和准备依赖但不提交；--dry-run 只预览本地参数，不联网。默认双平台全量，输出 dist/latest，同名文件替换。
 bad 参数不合法、重复或缺少值，请检查 --help 后重试。
+tag 发行标签：
+bad_tag 发行只支持双平台及 v主.次.修订 或 v主.次.修订-rc.序号 标签；请核对参数后重试。
+bad_resume 无法核对原发行的作业目录、提交回执或批准清单；不要重复提交，请先检查原始作业信息。
 folder 输出名必须是字母或数字开头的单级目录名，只能包含英文、数字、点、下划线和短横线。
 resources 昆山 kshctest · 1 节点 · 16 核 · 32 GiB · 30 分钟 · glibc 2.33 独占，可能按整节点计费。
 fetch 正在通过登录节点代理拉取 GitHub 两仓 main 并核对版本…
+fetch_failed 组件源码预检失败。请核对上方的仓库、代理和 Git 错误；未创建保留作业，可以修复后重试。
+release_fetch 正在经登录代理核对公开主仓的附注标签、发行说明和两仓锁定提交…
+notes_changes ## 本次更新
+notes_update ## 如何更新
+release_config 发行预检失败。请核对上方的工具、凭据、源码或标签错误；不要用旧包继续。
+release_wait 已解除保留；登录端将等待该 Slurm 作业成功，再自动上传同批制品。断线后按上方命令接回原任务。
+release_job_failed Slurm 未确认该作业成功；不会上传。请按原作业号检查终态、退出码和构建日志。
+release_upload 正在校验并上传本次 HPC 制品；如中断按原作业目录恢复，不重新编译或提交。
 proxy 代理不可用。请检查登录账号的私有配置或 GSM_LOGIN_PROXY 变量，不会回退直连。
 deps 准备锁文件指定的依赖并检查离线可用性，仅补齐缓存缺项…
 ready 准备完成，未提交。计算端将使用本次快照，不再联网。

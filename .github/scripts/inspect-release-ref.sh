@@ -10,25 +10,20 @@ if [[ ${GITHUB_EVENT_NAME:?} == workflow_dispatch ]]; then
     exit
 fi
 
-[[ $GITHUB_EVENT_NAME == push && ${GITHUB_REF:?} == refs/tags/* ]] || fail '仅接受推送发布标签。'
-tag=${GITHUB_REF#refs/tags/}
+[[ $GITHUB_EVENT_NAME == release ]] || fail '只接受用户发布非草稿预发行 Release，或手动在 main 触发。'
+event=${GITHUB_EVENT_PATH:?}
+jq -e '.action == "published" and .release.draft == false and .release.prerelease == true' "$event" >/dev/null ||
+    fail '只处理已发布且非草稿的预发行 Release。'
+tag=$(jq -er '.release.tag_name | select(type == "string")' "$event") || fail '无法从发布事件读取标签名。'
+release_id=$(jq -er '.release.id | select(type == "number" and . > 0 and floor == .)' "$event") || fail '无法从发布事件读取 Release ID。'
 n='(0|[1-9][0-9]*)'
 [[ $tag =~ ^v$n\.$n\.$n(-rc\.[1-9][0-9]*)?$ ]] || fail '标签只能使用 v主.次.修订 或 v主.次.修订-rc.序号。'
-jq -e '.created == true and .deleted == false and .forced == false and (.before | test("^0{40}$"))' \
-    "${GITHUB_EVENT_PATH:?}" >/dev/null || fail '标签不是初次推送；禁止移动、删除或重新指向发布标签。'
 
-oid=$(git rev-parse --verify "$GITHUB_REF^{tag}") || fail '请创建包含已审核发行说明的附注标签。'
-tag_commit=$(git rev-parse --verify "$GITHUB_REF^{commit}")
-after=$(jq -er '.after' "$GITHUB_EVENT_PATH")
-[[ $tag_commit == "$commit" && ( $after == "$oid" || $after == "$commit" ) ]] ||
-    fail '当前标签与原推送事件不一致。'
+oid=$(git rev-parse --verify "refs/tags/$tag^{tag}") || fail '请创建包含已审核发行说明的附注标签。'
+tag_commit=$(git rev-parse --verify "refs/tags/$tag^{commit}") || fail '发行标签没有指向提交。'
+[[ $tag_commit == "$commit" ]] || fail '当前检出提交与发布标签指向不同；请核对标签。'
 git merge-base --is-ancestor "$commit" refs/remotes/origin/main || fail '标签必须指向已经推送到 main 的提交。'
 
-notes=${1:?请提供发行说明输出路径}
-git cat-file tag "$oid" | sed '1,/^$/d; /^-----BEGIN .*SIGNATURE-----$/,$d' > "$notes"
-[[ $(wc -c < "$notes") -le 65536 ]] || fail '发行说明不能超过 64 KiB。'
-for heading in '## 本次更新' '## 如何更新'; do
-    grep -Fxq -- "$heading" "$notes" || fail "发行说明缺少「${heading#\#\# }」。"
-done
-
-printf 'commit=%s\ntag_oid=%s\n' "$commit" "$oid" >> "${GITHUB_OUTPUT:?}"
+if [[ $tag =~ ^v$n\.$n\.$n$ ]]; then stable=true; else stable=false; fi
+printf 'commit=%s\ntag_oid=%s\ntag=%s\nrelease_id=%s\nstable=%s\n' \
+    "$commit" "$oid" "$tag" "$release_id" "$stable" >> "${GITHUB_OUTPUT:?}"

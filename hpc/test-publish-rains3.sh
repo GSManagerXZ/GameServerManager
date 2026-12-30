@@ -1,19 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-script=$(cd -- "$(dirname -- "$0")" && pwd -P)/publish-release.sh
+script=$(cd -- "$(dirname -- "$0")" && pwd -P)/publish-rains3.sh
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 export STATE=$tmp/state
 export MAIN_SHA=1111111111111111111111111111111111111111
-export REMOTE_TAG_OID=4444444444444444444444444444444444444444 TAG_OID=4444444444444444444444444444444444444444
+export TAG_OID=4444444444444444444444444444444444444444
+export GSM_RELEASE_GIT_URL=https://github.com/GSManagerXZ/GameServerManager.git
 agent=2222222222222222222222222222222222222222
 panel=3333333333333333333333333333333333333333
-export AWS_ACCESS_KEY_ID=local-fake-key AWS_SECRET_ACCESS_KEY=local-fake-secret AWS_DEFAULT_REGION=rainyun
-export GH_TOKEN=local-fake-token GITHUB_REPOSITORY=fixture/repo GSM_S3_BUCKET=fixture
+unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE GH_TOKEN GITHUB_REPOSITORY
+export AWS_DEFAULT_REGION=rainyun
+export GSM_S3_BUCKET=fixture
 export GSM_S3_ENDPOINT=https://storage.invalid GSM_S3_PREFIX=fixture GSM_S3_PUBLIC_BASE=https://public.invalid/%E5%8F%91%E5%B8%83
 mkdir -p "$STATE" "$tmp/bin"
 export PATH="$tmp/bin:$PATH"
+
+if grep -Eq 'GH_TOKEN|GITHUB_REPOSITORY|(^|[[:space:]])gh([[:space:]]|$)|verify_github_release|github\.md' "$script"; then
+    printf '发布脚本仍包含 GitHub Release 或 gh CLI 逻辑。\n' >&2
+    exit 1
+fi
 
 cat > "$tmp/mock" <<'MOCK'
 #!/usr/bin/env bash
@@ -65,6 +72,10 @@ aws)
                 --arg mime "$mime" --arg disposition "$disposition" \
                 '{Metadata:{"gsm-tag":$tag},ETag:$etag,ContentLength:$size,ContentType:$mime,ContentDisposition:$disposition}' > "$object.metadata"
             printf 'put:%s\n' "$key" >> "$STATE/events"
+            if [[ -n ${MOVE_TAG_AFTER_PUT-} && $MOVE_TAG_AFTER_PUT == "$key" && -f $STATE/tag.next ]]; then
+                mv -f -- "$STATE/tag.next" "$STATE/tag"
+                printf 'tag-move:%s\n' "$key" >> "$STATE/events"
+            fi
             ;;
         *) exit 99 ;;
     esac
@@ -86,47 +97,25 @@ curl)
         : > "$output"; printf 404
     fi
     ;;
+git)
+    printf 'git:%s\n' "$*" >> "$STATE/git-events"
+    if [[ ${GIT_FAIL-} == 1 ]]; then printf 'fatal: fixture git failure\n' >&2; exit 128; fi
+    if [[ $1 == -c && $2 == credential.helper= ]]; then shift 2; fi
+    [[ $1 == ls-remote && $2 == --exit-code && $# == 5 ]] || exit 99
+    [[ $3 == "$GSM_RELEASE_GIT_URL" && $4 == refs/tags/* && $5 == "$4^{}" ]] || exit 99
+    read -r oid peeled < "$STATE/tag"
+    printf '%s\t%s\n' "$oid" "$4"
+    if [[ ${GIT_LIGHTWEIGHT-} != 1 ]]; then printf '%s\t%s^{}\n' "$peeled" "$4"; fi
+    ;;
 gh)
-    if [[ $1 == api ]]; then
-        tag=${2##*/}
-        case $2 in
-            repos/fixture/repo/git/ref/tags/*)
-                jq -n --arg tag "$tag" --arg sha "$REMOTE_TAG_OID" '{ref:("refs/tags/"+$tag),object:{type:"tag",sha:$sha}}'
-                ;;
-            "repos/fixture/repo/git/tags/$REMOTE_TAG_OID")
-                jq -n --arg sha "$MAIN_SHA" '{object:{type:"commit",sha:$sha}}'
-                ;;
-            repos/fixture/repo/releases/tags/*)
-                if [[ -f $STATE/$tag.github ]]; then jq -c . "$STATE/$tag.github"
-                else printf 'gh: Not Found (HTTP 404)\n' >&2; exit 1; fi
-                ;;
-            *) exit 99 ;;
-        esac
-    elif [[ $1 == release && $2 == create ]]; then
-        tag=$3
-        shift 3
-        latest= prerelease=false body= verify=false
-        while (($#)); do
-            case $1 in
-                --notes-file) body=$2; shift ;;
-                --repo|--title) shift ;;
-                --verify-tag) verify=true ;;
-                --latest|--latest=false) latest=$1 ;;
-                --prerelease) prerelease=true ;;
-                *) exit 99 ;;
-            esac
-            shift
-        done
-        [[ -n $latest && $verify == true && -s $body && ! -f $STATE/$tag.github ]] || exit 99
-        jq -n --arg tag "$tag" --argjson prerelease "$prerelease" --rawfile body "$body" \
-            '{tag_name:$tag,prerelease:$prerelease,draft:false,body:$body,assets:[]}' > "$STATE/$tag.github"
-        printf 'github:%s:%s:%s\n' "$tag" "$prerelease" "$latest" >> "$STATE/events"
-    else exit 99; fi
+    printf 'gh:%s\n' "$*" >> "$STATE/gh-events"
+    printf '不应调用 gh。\n' >&2
+    exit 97
     ;;
 *) exit 99 ;;
 esac
 MOCK
-for command in aws curl gh; do
+for command in aws curl gh git; do
     cp -- "$tmp/mock" "$tmp/bin/$command"
     chmod +x -- "$tmp/bin/$command"
 done
@@ -153,6 +142,7 @@ fixture() {
     done
 }
 
+tag_state() { printf '%s %s\n' "$TAG_OID" "$MAIN_SHA" > "$1/tag"; }
 run() { bash "$script" "$tmp/$1" "$1" "$MAIN_SHA" "$agent" "$panel" "$tmp/$1/notes.md"; }
 expect_failure() {
     local fragment=$1; shift
@@ -162,46 +152,93 @@ expect_failure() {
 
 first=v1.2.0-rc.1
 fixture "$first"
+tag_state "$STATE"
 inventory="$tmp/$first/windows-x86_64/inventory.json"
 cp -- "$inventory" "$tmp/legacy-inventory.json"
 jq '.layoutVersion=2' "$tmp/legacy-inventory.json" > "$inventory"
 expect_failure '发行 ZIP 无法读取' run "$first"
-[[ ! -e $STATE/events && ! -e $STATE/$first.github ]]
+[[ ! -e $STATE/events && ! -e $STATE/gh-events ]]
 cp -- "$tmp/legacy-inventory.json" "$inventory"
+
+# 标签格式、对象和 peeled commit 都必须匹配，且只使用只读 Git 查询。
 TAG_OID=5555555555555555555555555555555555555555 expect_failure '对象 ID 与审阅时锁定的 TAG_OID 不同' run "$first"
-[[ ! -e $STATE/events && ! -e $STATE/$first.github ]]
-# 公网校验失败时，不能写版本索引或 GitHub Release；用同一批载荷恢复。
+[[ ! -e $STATE/events ]]
+printf '%s %s\n' "$TAG_OID" 9999999999999999999999999999999999999999 > "$STATE/tag"
+expect_failure '远端标签解析出的提交与本次主仓提交不一致' run "$first"
+[[ ! -e $STATE/events ]]
+tag_state "$STATE"
+GIT_LIGHTWEIGHT=1 expect_failure '远端标签解析出的提交与本次主仓提交不一致' run "$first"
+[[ ! -e $STATE/events ]]
+GIT_FAIL=1 expect_failure '无法通过只读 Git 查询核对发布标签' run "$first"
+[[ ! -e $STATE/events ]]
+for url in \
+    'http://github.com/GSManagerXZ/GameServerManager.git' \
+    'https://github.com/other/GameServerManager.git' \
+    'https://evil.invalid/GSManagerXZ/GameServerManager.git' \
+    'https://github.com/GSManagerXZ/GameServerManager.git/' \
+    'https://github.com/GSManagerXZ/GSM-agent.git'; do
+    GSM_RELEASE_GIT_URL="$url" expect_failure '受信任的主仓 GitHub HTTPS 地址' run "$first"
+done
+[[ ! -e $STATE/events ]]
+
+# 公网校验失败时，不能写版本索引；用同一批载荷恢复。
 export FAIL_PUBLIC=latest/linux-x86_64/plugins/SOURCE.txt
 expect_failure '大小或 SHA-256 不匹配' run "$first"
 grep -Fq '下载对象可能混合新旧内容' "$tmp/failure"
-[[ ! -e $STATE/store/latest/release.json && ! -e $STATE/$first.github ]]
+[[ ! -e $STATE/store/latest/release.json && ! -e $STATE/gh-events ]]
 unset FAIL_PUBLIC
 run "$first"
-jq -e --arg tag "$first" --arg agent "$agent" --arg base "$GSM_S3_PUBLIC_BASE" '
-  .tag == $tag and .prerelease == true and .commits.agent == $agent and (.agentSourceUrl | endswith($agent)) and
+jq -e --arg tag "$first" --arg agent "$agent" --arg main "$MAIN_SHA" --arg tagObject "$TAG_OID" \
+    --arg base "$GSM_S3_PUBLIC_BASE" '
+  .tag == $tag and .prerelease == true and .commits.agent == $agent and .commits.main == $main and
+  .commits.tagObject == $tagObject and (.agentSourceUrl | endswith($agent)) and
   .platforms[0].suite.url == ($base + "/latest/gsmanager-windows-x86_64.zip") and
   (.platforms[1].plugins[0] | .id == "demo.echo" and .version == "1.2.3" and .bytes > 0 and
     .url == ($base + "/latest/linux-x86_64/plugins/gsm-plugin-demo.echo-linux-x86_64.tar.gz")) and
   (.platforms[0].attachments | length == 2)
 ' "$STATE/store/latest/release.json" >/dev/null
-grep -Fqx "github:$first:true:--latest=false" "$STATE/events"
-jq -e --arg agent "$agent" '.body | contains("Agent 构建提交：`" + $agent + "`。") and (contains("源码下载地址") and (contains("/GSM-agent/tree/") | not))' "$STATE/$first.github" >/dev/null
+# 只写 RainS3 对象；不得调用 gh、不得留下 GitHub Release 状态或事件。
+[[ ! -e $STATE/gh-events && ! -e $STATE/$first.github && ! -e $STATE/store/releases ]]
+if grep -Eqv '^(put|get):' "$STATE/events"; then printf '出现非 S3 操作事件。\n' >&2; exit 1; fi
 [[ $(grep -c '^put:fixture/latest/gsmanager-windows-x86_64.zip$' "$STATE/events") == 1 ]]
-[[ ! -e $STATE/store/releases ]]
+[[ $(grep '^put:' "$STATE/events" | tail -1) == put:fixture/latest/release.json ]]
+puts_before=$(grep -c '^put:' "$STATE/events")
 run "$first"
-[[ $(grep -Fc "github:$first:" "$STATE/events") == 1 ]]
+[[ $(grep -c '^put:' "$STATE/events") == "$puts_before" && ! -e $STATE/gh-events ]]
 
-# 同标签的不同本地内容或不同既有 GitHub 正文均不允许覆盖。
-cp -- "$STATE/$first.github" "$tmp/original-github"
-jq '.body += "变更"' "$tmp/original-github" > "$STATE/$first.github"
-expect_failure '已有 Release 与本次' run "$first"
-cp -- "$tmp/original-github" "$STATE/$first.github"
+# 同标签的不同内容必须拒绝：已有对象和已有索引都不会被覆盖。
 cp -- "$STATE/store/latest/linux-x86_64/plugins/SOURCE.txt" "$tmp/original-source"
 printf 'unexpected bytes\n' > "$STATE/store/latest/linux-x86_64/plugins/SOURCE.txt"
 puts_before=$(grep -c '^put:' "$STATE/events")
 expect_failure '与同标签对象的大小或 SHA-256 不同' run "$first"
 [[ $(grep -c '^put:' "$STATE/events") == "$puts_before" ]]
 cp -- "$tmp/original-source" "$STATE/store/latest/linux-x86_64/plugins/SOURCE.txt"
+cp -- "$STATE/store/latest/release.json" "$tmp/original-index"
+alt_tag_object=7777777777777777777777777777777777777777
+printf '%s %s\n' "$alt_tag_object" "$MAIN_SHA" > "$STATE/tag"
+puts_before=$(grep -c '^put:' "$STATE/events")
+TAG_OID=$alt_tag_object expect_failure '与同标签对象的大小或 SHA-256 不同' run "$first"
+[[ $(grep -c '^put:' "$STATE/events") == "$puts_before" ]]
+cmp "$tmp/original-index" "$STATE/store/latest/release.json"
+tag_state "$STATE"
+
+# 写入其他对象期间标签移动或改指其他提交，必须在写索引前停止。
+tagmove=$tmp/tagmove
+mkdir -p "$tagmove"
+tag_state "$tagmove"
+printf '%s %s\n' 8888888888888888888888888888888888888888 "$MAIN_SHA" > "$tagmove/tag.next"
+export MOVE_TAG_AFTER_PUT=fixture/latest/gsmanager-windows-x86_64.zip
+STATE=$tagmove expect_failure '对象 ID 与审阅时锁定的 TAG_OID 不同' run "$first"
+[[ ! -e $tagmove/store/latest/release.json && ! -e $tagmove/gh-events ]]
+grep -Fq 'tag-move:' "$tagmove/events"
+tagmove2=$tmp/tagmove2
+mkdir -p "$tagmove2"
+tag_state "$tagmove2"
+printf '%s %s\n' "$TAG_OID" 9999999999999999999999999999999999999999 > "$tagmove2/tag.next"
+STATE=$tagmove2 expect_failure '远端标签解析出的提交与本次主仓提交不一致' run "$first"
+[[ ! -e $tagmove2/store/latest/release.json && ! -e $tagmove2/gh-events ]]
+grep -Fq 'tag-move:' "$tagmove2/events"
+unset MOVE_TAG_AFTER_PUT
 
 # 更新写完 Windows 后中断：旧索引保持原样，较旧、新于半成品的任务都不能把它越过。
 fixture v1.2.0-rc.10
@@ -215,34 +252,40 @@ fixture v1.2.0
 puts_before=$(grep -c '^put:' "$STATE/events")
 expect_failure '较新版本 v1.2.0-rc.10（可能是部分更新）' run v1.2.0-rc.9
 expect_failure '另一批次 v1.2.0-rc.10 的未完成更新' run v1.2.0
-[[ $(grep -c '^put:' "$STATE/events") == "$puts_before" && ! -e $STATE/v1.2.0-rc.9.github && ! -e $STATE/v1.2.0.github ]]
+[[ $(grep -c '^put:' "$STATE/events") == "$puts_before" && ! -e $STATE/gh-events ]]
 run v1.2.0-rc.10
 [[ $(jq -r '.tag' "$STATE/store/latest/release.json") == v1.2.0-rc.10 ]]
 [[ $(grep -c '^put:fixture/latest/gsmanager-windows-x86_64.zip$' "$STATE/events") == 2 ]]
 run v1.2.0
 [[ $(jq -r '.tag' "$STATE/store/latest/release.json") == v1.2.0 ]]
-grep -Fqx 'github:v1.2.0:false:--latest' "$STATE/events"
+[[ $(jq -r '.commits.tagObject' "$STATE/store/latest/release.json") == "$TAG_OID" ]]
 
-# 只检查旧索引登记的退役键，不扫桶或删除；明确缺失后才继续。
+# 旧索引没有 commits.tagObject，仍可用于发现退役键和比较版本；不扫桶或删除。
 fixture v1.10.0 demo.identity
 puts_before=$(grep -c '^put:' "$STATE/events")
 cp -- "$STATE/store/latest/release.json" "$tmp/original-index"
-jq '.platforms[0].plugins[0].url = "https://wrong.invalid/untrusted"' "$tmp/original-index" > "$STATE/store/latest/release.json"
+jq 'del(.commits.tagObject)' "$tmp/original-index" > "$tmp/legacy-index"
+cp -- "$tmp/legacy-index" "$STATE/store/latest/release.json"
+jq -e '(.commits | has("tagObject") | not)' "$STATE/store/latest/release.json" >/dev/null
+# 未登记的 URL 仍不属于受控对象路径。
+jq '.platforms[0].plugins[0].url = "https://wrong.invalid/untrusted"' "$tmp/legacy-index" > "$STATE/store/latest/release.json"
 expect_failure '已有最新索引不完整或包含非受控对象路径' run v1.10.0
-cp -- "$tmp/original-index" "$STATE/store/latest/release.json"
+cp -- "$tmp/legacy-index" "$STATE/store/latest/release.json"
 expect_failure 'fixture/latest/windows-x86_64/plugins/gsm-plugin-demo.echo-windows-x86_64.zip' run v1.10.0
 grep -Fq 'fixture/latest/linux-x86_64/plugins/gsm-plugin-demo.echo-linux-x86_64.tar.gz' "$tmp/failure"
-[[ $(grep -c '^put:' "$STATE/events") == "$puts_before" && ! -e $STATE/v1.10.0.github ]]
+[[ $(grep -c '^put:' "$STATE/events") == "$puts_before" && ! -e $STATE/gh-events ]]
 mv -- "$STATE/store/latest/windows-x86_64/plugins/gsm-plugin-demo.echo-windows-x86_64.zip" "$tmp/retired-windows"
 mv -- "$STATE/store/latest/linux-x86_64/plugins/gsm-plugin-demo.echo-linux-x86_64.tar.gz" "$tmp/retired-linux"
 run v1.10.0
 [[ $(jq -r '.tag' "$STATE/store/latest/release.json") == v1.10.0 ]]
+[[ $(jq -r '.commits.tagObject' "$STATE/store/latest/release.json") == "$TAG_OID" ]]
 
 fixture v2.0.0
 mkdir -- "$tmp/race"
+tag_state "$tmp/race"
 export CONTEST_PUT=fixture/latest/gsmanager-windows-x86_64.zip
 STATE=$tmp/race expect_failure '条件写发生冲突' run v2.0.0
-[[ ! -e $tmp/race/v2.0.0.github && ! -e $tmp/race/store/latest/release.json ]]
+[[ ! -e $tmp/race/store/latest/release.json && ! -e $tmp/race/gh-events ]]
 [[ $(<"$tmp/race/store/${CONTEST_PUT#fixture/}") == 'concurrent writer' ]]
 unset CONTEST_PUT
 
@@ -251,5 +294,5 @@ inventory=$tmp/v2.0.1/windows-x86_64/inventory.json
 jq '.plugins[0].file = "plugins/../outside.zip"' "$inventory" > "$tmp/invalid-inventory"
 cp -- "$tmp/invalid-inventory" "$inventory"
 expect_failure '插件对象路径' run v2.0.1
-[[ $(jq -r '.tag' "$STATE/store/latest/release.json") == v1.10.0 ]]
+[[ $(jq -r '.tag' "$STATE/store/latest/release.json") == v1.10.0 && ! -e $STATE/gh-events ]]
 printf '发布脚本回归通过。\n'

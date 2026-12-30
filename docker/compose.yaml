@@ -1,6 +1,6 @@
 services:
   gsmanager:
-    image: ${GSM_IMAGE:-xiaozhu674/gsmanager4:latest}
+    image: ${GSM_IMAGE:-xiaozhu674/gameservermanager:latest}
     stop_grace_period: 90s
     restart: unless-stopped
     ports:

@@ -168,4 +168,9 @@ timing verify
 cp dist/SHA256SUMS.txt "$job/batch.sha256"
 cp dist/SOURCE.txt "$job/batch.sources"
 /bin/bash "$job/hpc/publish-latest.sh" "$work/dist" "$project/dist" "$out" "$mode" "$platform"
+if [[ -f $job/release.ref ]]; then
+    mkdir "$job/release-batch"
+    cp -R -- dist/. "$job/release-batch/"
+    (cd "$job/release-batch" && sha256sum --strict --status -c "$job/batch.sha256")
+fi
 timing publish

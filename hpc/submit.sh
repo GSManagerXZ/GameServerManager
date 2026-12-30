@@ -11,14 +11,15 @@ while read -r k v; do text[$k]=$v; done < "$here/login.zh"
 msg() { printf '%s\n' "${text[$1]}"; }
 fail() { msg "$1" >&2; exit 2; }
 usage() { msg usage; msg help; }
-mode=full platform=both out=latest action=submit ids= has_platform= has_out=
+mode=full platform=both out=latest action=submit ids= has_platform= has_out= tag= resume=
 if (($# == 0)); then
     [[ -t 0 ]] || { usage; exit 2; }
     msg menu; read -r -p "${text[choose]}" choice
     case $choice in
         ''|1) ;;
         2) mode=plugins; read -r -p "${text[plugins]}" ids;;
-        3) mode=agent;; 4) mode=panel;; 5) action=list;; 0) exit 0;; *) fail bad;;
+        3) mode=agent;; 4) mode=panel;; 5) action=list;; 0) exit 0;;
+        6) read -r -p "${text[tag]}" tag; [[ $tag ]] || fail bad;; *) fail bad;;
     esac
     if [[ $action != list ]]; then
         read -r -p "${text[platform]}" value; platform=${value:-both}
@@ -28,6 +29,8 @@ else
     case $1 in
         -h|--help) usage; exit 0;;
         --list-plugins) (($# == 1)) || fail bad; action=list; shift;;
+        --resume-release) (($# == 2)) && [[ -n $2 ]] || fail bad; action=resume; resume=$2; shift 2;;
+        release) (($# >= 2)) && [[ -n $2 ]] || fail bad; tag=$2; shift 2;;
         full|agent|panel) mode=$1; shift;;
         plugins) (($# >= 2)) || fail bad; mode=plugins; ids=$2; shift 2;;
     esac
@@ -41,19 +44,22 @@ else
     done
 fi
 [[ $platform =~ ^(both|windows|linux)$ ]] || fail bad
+stable='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
+if [[ $tag ]]; then [[ $tag =~ ${stable}(-rc\.[1-9][0-9]*)?$ && $platform == both ]] || fail bad_tag; fi
 [[ $out =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || fail folder
 if [[ $mode == plugins ]]; then [[ $ids =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*(,[A-Za-z0-9_][A-Za-z0-9._-]*)*$ ]] || fail bad; fi
 target=$project/dist/$out
 [[ ! -L $target && ( ! -e $target || ( -d $target && -O $target ) ) ]] || fail folder
-if [[ $action != list ]]; then
+if [[ $action != list && $action != resume ]]; then
     printf 'mode=%s plugins=%s platform=%s output=%s\n' "$mode" "${ids:--}" "$platform" "$target"
     msg resources
+    if [[ $tag ]]; then printf 'release=%s\n' "$tag"; fi
 fi
 [[ $action != dry-run ]] || exit 0
 [[ -z ${SLURM_JOB_ID:-} ]] || { echo 'Run submit.sh on the login node.' >&2; exit 2; }
 [[ $action != submit || -t 0 ]] || { usage; exit 2; }
 trap 'rc=$?; if ((BASH_SUBSHELL == 0)); then echo "[login] line $LINENO, status $rc" >&2; msg failed >&2; fi' ERR
-unset GIT_SSH_COMMAND GIT_PROXY_COMMAND SSH_AUTH_SOCK GSM_RELEASE_SIGNING_KEY GSM_RELEASE_SIGNING_KEY_BASE64
+unset GIT_SSH GIT_SSH_COMMAND GIT_PROXY_COMMAND GIT_SSL_NO_VERIFY SSH_AUTH_SOCK GSM_RELEASE_SIGNING_KEY GSM_RELEASE_SIGNING_KEY_BASE64
 unset GIT_TRACE GIT_TRACE_PACKET GIT_CURL_VERBOSE CARGO_LOG CARGO_HTTP_DEBUG CARGO_HTTP_PROXY
 unset npm_config_proxy npm_config_https_proxy npm_config_noproxy NPM_CONFIG_PROXY NPM_CONFIG_HTTPS_PROXY NPM_CONFIG_NOPROXY
 unset HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy ftp_proxy
@@ -66,15 +72,43 @@ if [[ -z $login_proxy ]]; then
 fi
 [[ $login_proxy =~ ^http://([^/@[:space:]]+@)?[a-zA-Z0-9.-]+:[0-9]+/?$ ]] || fail proxy
 online() (
-    export http_proxy="$login_proxy" https_proxy="$login_proxy" GIT_SSH="$here/login-ssh"
+    export http_proxy="$login_proxy" https_proxy="$login_proxy" GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false
+    if [[ -f $project/cache/roots.pem ]]; then export GIT_SSL_CAINFO="$project/cache/roots.pem"; fi
     "$@" 2> >(perl -pe 'BEGIN { $|=1; $p=$ENV{https_proxy} } s/\Q$p\E/[proxy]/g; s{https?://[^/\s]+\@}{[redacted]\@}g' >&2)
 )
-msg fetch
-revs=$(online /bin/bash "$here/build.sh" --check-inputs)
-printf '%s\n' "$revs"
-read -r agent panel extra <<< "${revs##*$'\n'}"
-[[ $agent =~ ^GSM_EXPECTED_AGENT=[a-f0-9]{40}$ && $panel =~ ^GSM_EXPECTED_PANEL=[a-f0-9]{40}$ && -z $extra ]] || fail failed
-agent=${agent#*=}; panel=${panel#*=}
+jobs=$HOME/scnet-hpc-jobs
+slurm() { env -i HOME="$HOME" PATH="$PATH" USER="$(id -un)" "$@"; }
+read_receipt() {
+    local receipt
+    [[ -f $job/slurm.receipt && ! -L $job/slurm.receipt ]] || return 1
+    receipt=$(<"$job/slurm.receipt") || return
+    [[ $receipt =~ ^([1-9][0-9]*)(\;([A-Za-z0-9_.-]+))?$ ]] || return 1
+    number=${BASH_REMATCH[1]}
+    cluster_args=()
+    if [[ -n ${BASH_REMATCH[3]:-} ]]; then cluster_args=(-M "${BASH_REMATCH[3]}"); fi
+}
+if [[ $tag || $action == resume ]]; then . "$here/release-login.sh"; fi
+if [[ $action == resume ]]; then
+    [[ $resume == "$jobs/"* && ${resume#"$jobs/"} =~ ^gsm-manual\.[A-Za-z0-9]{12}$ ]] || fail bad_resume
+    job=$resume
+    read_resume
+    exit 0
+fi
+if [[ $tag ]]; then
+    if [[ $action == submit ]]; then release_preflight; fi
+    release_source
+    revs="tag=$tag main=$main agent=$agent panel=$panel"
+    printf '%s\n' "$revs"
+else
+    msg fetch
+    if ! revs=$(online env GSM_LOGIN_PUBLIC_GIT=1 /bin/bash "$here/build.sh" --check-inputs); then
+        fail fetch_failed
+    fi
+    printf '%s\n' "$revs"
+    read -r agent panel extra <<< "${revs##*$'\n'}"
+    [[ $agent =~ ^GSM_EXPECTED_AGENT=[a-f0-9]{40}$ && $panel =~ ^GSM_EXPECTED_PANEL=[a-f0-9]{40}$ && -z $extra ]] || fail fetch_failed
+    agent=${agent#*=}; panel=${panel#*=}
+fi
 selection=$( (cd "$project/GSM-agent" && git show "$agent:plugins/build-manifest.json") | perl -MJSON::PP -0777 -e '
     my ($mode,$os,$ids,$action) = splice @ARGV,0,4;
     my $all = decode_json(<STDIN>)->{plugins};
@@ -102,7 +136,6 @@ selection=$( (cd "$project/GSM-agent" && git show "$agent:plugins/build-manifest
     }' -- "$mode" "$platform" "$ids" "$action")
 if [[ $action == list ]]; then printf '%s\n' "$selection"; exit 0; fi
 if [[ -n $selection ]]; then printf '%s\n' "$selection"; fi
-jobs=$HOME/scnet-hpc-jobs
 mkdir -p -- "$jobs"
 for d in "$jobs" "$project" "$project/dist" "$project/cache" "$project/cache/downloads" "$HOME/.gsmanager-signing"; do
     [[ -O $d && -d $d && $(realpath -- "$d") == "$d" && $(stat -c %a "$d") == 700 ]] || { echo "Invalid private directory: $d" >&2; exit 3; }
@@ -121,21 +154,17 @@ printf '%s\n' "$selection" > selection
 (cd "$project/GSM-panel" && git archive --prefix=GSM-panel/ "$panel") > panel.tar
 printf 'source=%ss\n' "$SECONDS"
 source_files=(request selection build.inputs hpc/* agent.tar panel.tar)
+if [[ $tag && $action == submit ]]; then
+    printf '%s\n' "$tag" "$main" "$tag_oid" > release.ref
+    printf '%s\n' "$release_notes" > release-notes.md
+    source_files+=(release.ref release-notes.md)
+fi
 name=gsm-${job##*.}
-slurm() { env -i HOME="$HOME" PATH="$PATH" USER="$(id -un)" "$@"; }
 check_partition() { whichpartition | awk '$1=="kshctest" && $NF ~ /(^|,)2\.33(,|$)/ {ok=1} END{exit !ok}'; }
 submit_job() {
     slurm sbatch --parsable --export=HOME,PATH,USER \
         --job-name="$name" --partition=kshctest --nodes=1 --ntasks-per-node=16 --mem=32768M --time=00:30:00 \
         --exclusive '--comment={glibcVersion:2.33}' --chdir="$job" --output="$job/build.log" --error="$job/build.log" "$@"
-}
-read_receipt() {
-    local receipt
-    receipt=$(<"$job/slurm.receipt") || return
-    [[ $receipt =~ ^([1-9][0-9]*)(\;([A-Za-z0-9_.-]+))?$ ]] || return 1
-    number=${BASH_REMATCH[1]}
-    cluster_args=()
-    if [[ -n ${BASH_REMATCH[3]:-} ]]; then cluster_args=(-M "${BASH_REMATCH[3]}"); fi
 }
 cleanup_hold() {
     local rc=$?
@@ -182,7 +211,7 @@ fi
 msg deps
 started=$SECONDS
 ( . "$here/prepare.sh" )
-unset login_proxy
+if [[ ! $tag ]]; then unset login_proxy; fi
 printf 'dependencies=%ss\n' "$((SECONDS-started))"
 sha256sum "${source_files[@]}" deps.tar downloads/* > inputs.sha256
 digest=$(sha256sum inputs.sha256); digest=${digest%% *}
@@ -204,8 +233,13 @@ if ((held)); then
     release_attempted=1
     if ! slurm scontrol "${cluster_args[@]+"${cluster_args[@]}"}" release "$number"; then exit 2; fi
     trap - EXIT ERR INT HUP TERM
-    msg released
     printf 'Job ID: %s\nsqueue -j %s\ntail -f %s/build.log\n' "$number" "$number" "$job"
+    if [[ $tag ]]; then
+        printf './submit.sh --resume-release %s\n' "$job"
+        wait_and_publish
+    else
+        msg released
+    fi
     exit 0
 fi
 trap - ERR

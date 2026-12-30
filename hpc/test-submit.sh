@@ -18,7 +18,7 @@ touch project/hpc/{offline.sh,scratch.sh,toolchain.sh,release.cjs,publish-latest
 printf 'echo approved-build\n' > project/hpc/offline.sh
 cat > project/hpc/build.sh <<'SH'
 set -eu
-[[ $1 == --check-inputs && $https_proxy == http://fixture.invalid:1234 && $GIT_SSH == */login-ssh ]]
+[[ $1 == --check-inputs && $https_proxy == http://fixture.invalid:1234 && $GSM_LOGIN_PUBLIC_GIT == 1 && -z ${GIT_SSH:-} ]]
 echo fetch >> "$HOME/calls"
 [[ ! -f $HOME/bad-fetch ]]
 printf 'GSM_EXPECTED_AGENT=%040d GSM_EXPECTED_PANEL=%040d\n' 1 2

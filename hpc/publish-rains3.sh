@@ -6,7 +6,7 @@ export AWS_REQUEST_CHECKSUM_CALCULATION=WHEN_REQUIRED AWS_RESPONSE_CHECKSUM_VALI
 umask 077
 
 die() { printf '发布失败：%s\n' "$*" >&2; exit 1; }
-[[ $# == 6 ]] || die '用法：publish-release.sh <artifact-root> <tag> <main-sha> <agent-sha> <panel-sha> <reviewed-notes.md>'
+[[ $# == 6 ]] || die '用法：hpc/publish-rains3.sh <artifact-root> <tag> <main-sha> <agent-sha> <panel-sha> <reviewed-notes.md>'
 root_arg=$1 tag=$2 main=$3 agent=$4 panel=$5 notes=$6
 stable_re='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 rc_re="${stable_re%\$}-rc\.[1-9][0-9]*\$"
@@ -19,10 +19,12 @@ done
 [[ -d $root_arg ]] || die '制品根目录不存在；请恢复同批次制品后重试。'
 [[ -f $notes && ! -L $notes && -s $notes ]] || die '审阅说明必须是非空普通文件，而非符号链接。'
 root=$(cd -- "$root_arg" && pwd -P) || die '无法解析制品根目录。'
-for var in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_DEFAULT_REGION GSM_S3_ENDPOINT GSM_S3_BUCKET GSM_S3_PREFIX GSM_S3_PUBLIC_BASE GH_TOKEN GITHUB_REPOSITORY TAG_OID; do
+for var in AWS_DEFAULT_REGION GSM_S3_ENDPOINT GSM_S3_BUCKET GSM_S3_PREFIX GSM_S3_PUBLIC_BASE GSM_RELEASE_GIT_URL TAG_OID; do
     [[ -n ${!var-} ]] || die "缺少环境变量 $var；配置后可重试。"
 done
 [[ $TAG_OID =~ ^[0-9a-f]{40}$ ]] || die 'TAG_OID 必须是预检已锁定的 40 位小写附注标签对象 SHA。'
+main_url_re='^https://github\.com/GSManagerXZ/(GameServerManager|GSManager4)(\.git)?$'
+[[ $GSM_RELEASE_GIT_URL =~ $main_url_re ]] || die 'GSM_RELEASE_GIT_URL 必须是受信任的主仓 GitHub HTTPS 地址。'
 endpoint_re='https://[A-Za-z0-9.-]+(:[0-9]+)?'
 public_path_re='(/[A-Za-z0-9_.~/-]*([%][0-9A-Fa-f]{2}[A-Za-z0-9_.~/-]*)*)?'
 [[ $GSM_S3_ENDPOINT =~ ^${endpoint_re}/?$ ]] || die 'S3 API 端点必须是 HTTPS 源地址。'
@@ -30,8 +32,7 @@ public_path_re='(/[A-Za-z0-9_.~/-]*([%][0-9A-Fa-f]{2}[A-Za-z0-9_.~/-]*)*)?'
 prefix=${GSM_S3_PREFIX%/}
 [[ -n $prefix && $prefix != /* && $prefix != */ && $prefix != *//* && $prefix != *\\* && /$prefix/ != */../* && /$prefix/ != */./* && ! $prefix =~ [[:cntrl:]] ]] || die 'S3 对象前缀不合法。'
 [[ $GSM_S3_BUCKET =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] || die 'S3 桶名不合法。'
-[[ $GITHUB_REPOSITORY =~ ^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || die 'GitHub 仓库名不合法。'
-for tool in aws curl jq sha256sum gh; do
+for tool in aws curl git jq sha256sum; do
     command -v "$tool" >/dev/null || die "缺少 $tool；安装后可重试。"
 done
 
@@ -41,7 +42,7 @@ cleanup() {
     local status=$?
     if ((status != 0)) && [[ $write_started == true ]]; then
         if [[ $index_verified == true ]]; then
-            printf 'RainS3 最新索引已校验；GitHub Release 仍需核对或重试。\n' >&2
+            printf 'RainS3 最新索引已校验。\n' >&2
         elif [[ $index_write_started == true ]]; then
             printf '最新对象已开始更新，索引写入结果未确认；核对公网索引与文件 SHA-256 后，用同批制品重试。\n' >&2
         else
@@ -54,7 +55,6 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'die "本地操作在第 $LINENO 行失败；请核对工具及输入再重试。"' ERR
-api="repos/$GITHUB_REPOSITORY"
 source_url="https://github.com/GSManagerXZ/GSM-agent/tree/$agent"
 base=$GSM_S3_PUBLIC_BASE
 aws_cli=(aws --endpoint-url "$GSM_S3_ENDPOINT" --output json s3api)
@@ -155,60 +155,33 @@ notes_object=latest/RELEASE-NOTES.md
 register "$notes_object" "$tmp/RELEASE-NOTES.md" 'text/markdown; charset=utf-8'
 entry "$notes_object" > "$tmp/notes.json"
 jq -n --arg tag "$tag" --argjson prerelease "$prerelease" --arg main "$main" --arg agent "$agent" \
-    --arg panel "$panel" --arg agentSourceUrl "$source_url" --slurpfile windows "$tmp/windows.json" \
+    --arg panel "$panel" --arg tagObject "$TAG_OID" --arg agentSourceUrl "$source_url" --slurpfile windows "$tmp/windows.json" \
     --slurpfile linux "$tmp/linux.json" --slurpfile notes "$tmp/notes.json" \
-    '{schemaVersion:1,tag:$tag,prerelease:$prerelease,commits:{main:$main,agent:$agent,panel:$panel},
+    '{schemaVersion:1,tag:$tag,prerelease:$prerelease,commits:{main:$main,agent:$agent,panel:$panel,tagObject:$tagObject},
       agentSourceUrl:$agentSourceUrl,releaseNotes:$notes[0],platforms:[$windows[0],$linux[0]]}' > "$tmp/release.json"
 index=latest/release.json
 register "$index" "$tmp/release.json" 'application/json; charset=utf-8'
 
-# GitHub 保留版本说明；下载和校验链接始终指向当前发行，不承诺历史制品仍可下载。
-jq -Rrs 'gsub("\r\n"; "\n") | sub("\n+$"; "")' "$tmp/RELEASE-NOTES.md" > "$tmp/github.md"
-cat >> "$tmp/github.md" <<EOF
-
-## 下载当前最新版
-
-以下链接始终指向当前最新版（可能是预发行），并不保存本页的历史制品。安装前请核对当前索引的版本和 SHA-256。
-
-- [Windows x86_64 离线套件]($base/latest/gsmanager-windows-x86_64.zip)
-- [Linux x86_64 离线套件]($base/latest/gsmanager-linux-x86_64.zip)
-
-## 校验与构建提交
-
-- [当前最新版索引：SHA-256、文件大小、独立插件及提交]($base/$index)
-- 本页版本的 Agent 构建提交：\`$agent\`。索引中的仓库地址用于溯源，不是公开源码下载地址。
-EOF
-
-verify_github_release() {
-    jq -e --arg tag "$tag" --argjson prerelease "$prerelease" --rawfile body "$tmp/github.md" '
-        def normalized: gsub("\r\n"; "\n") | sub("\n+$"; "");
-        .tag_name == $tag and .prerelease == $prerelease and .draft == false and .assets == [] and
-        (.body | type == "string" and normalized == ($body | normalized))
-    ' "$1" >/dev/null 2>&1 || die 'GitHub 已有 Release 与本次版本、状态、正文或链接不符；停止发布，不覆盖已有 Release。'
-}
-github_exists=false
-if gh api "$api/releases/tags/$tag" > "$tmp/github.json" 2> "$tmp/gh.err"; then
-    verify_github_release "$tmp/github.json"
-    github_exists=true
-elif ! grep -Eq '^gh: .*\(HTTP 404\)$' "$tmp/gh.err"; then
-    die '不能确认 GitHub Release 是否存在；检查仓库权限或网络后重试。'
-fi
-
-# 在网络写入前核对标签对象既未移动、也未被同提交上的新标签替换。
+# 以只读方式核对标签对象既未移动、也未被同提交上的新标签替换。
 verify_pinned_tag() {
-    gh api "$api/git/ref/tags/$tag" > "$tmp/tag.json" 2> "$tmp/gh.err" || die 'GitHub 上找不到可读的发布标签；核对标签及令牌权限后重试。'
-    jq -e --arg tag "$tag" --arg oid "$TAG_OID" '.ref == ("refs/tags/" + $tag) and .object.type == "tag" and .object.sha == $oid' \
-        "$tmp/tag.json" >/dev/null 2>&1 || die '远端附注标签的对象 ID 与审阅时锁定的 TAG_OID 不同；停止发布。'
+    local output tag_sha= peeled= sha ref
+    output=$(GIT_TERMINAL_PROMPT=0 git -c credential.helper= ls-remote --exit-code "$GSM_RELEASE_GIT_URL" \
+        "refs/tags/$tag" "refs/tags/$tag^{}" </dev/null 2> "$tmp/git.err") || {
+        cat -- "$tmp/git.err" >&2
+        die '无法通过只读 Git 查询核对发布标签；检查登录代理与主仓地址后重试。'
+    }
+    while IFS=$'\t' read -r sha ref; do
+        [[ -n $sha || -n $ref ]] || continue
+        case $ref in
+            "refs/tags/$tag") tag_sha=$sha ;;
+            "refs/tags/$tag^{}") peeled=$sha ;;
+            *) die '远端 Git 返回了意外的标签引用；停止发布。' ;;
+        esac
+    done <<< "$output"
+    [[ $tag_sha == "$TAG_OID" ]] || die '远端附注标签的对象 ID 与审阅时锁定的 TAG_OID 不同；停止发布。'
+    [[ $peeled == "$main" ]] || die '远端标签解析出的提交与本次主仓提交不一致。'
 }
 verify_pinned_tag
-for (( depth=0; depth<8; depth++ )); do
-    ref_sha=$(jq -er '.object.sha | select(type == "string" and test("\\A[0-9a-f]{40}\\z"))' "$tmp/tag.json") || die '发布标签没有有效对象 SHA。'
-    ref_type=$(jq -r '.object.type' "$tmp/tag.json")
-    [[ $ref_type != commit ]] || break
-    [[ $ref_type == tag ]] || die '发布标签没有指向提交。'
-    gh api "$api/git/tags/$ref_sha" > "$tmp/tag.json" 2> "$tmp/gh.err" || die '无法解析附注标签；核对远端引用后重试。'
-done
-[[ $ref_type == commit && $ref_sha == "$main" ]] || die '远端标签解析出的提交与本次主仓提交不一致。'
 
 aws_error() {
     local action=$1
@@ -285,15 +258,16 @@ version_lower() {
     numeric_lower "${left##*-rc.}" "${right##*-rc.}"
 }
 
-# 工作流串行。Windows 套件总是首键，旧任务即使遇到部分更新，也会读到较新版本。
+# 调用方已串行化发布。Windows 套件总是首键，旧任务即使遇到部分更新，也会读到较新版本。
 # 所有计划键均先读源站，不把公网缓存的 404 当作缺失，也不枚举或删除退役插件。
-for object in "${paths[@]}"; do
+# Bash 4.2 在 set -u 下展开空数组会报错，可能为空的数组一律使用带默认值的展开。
+for object in "${paths[@]+"${paths[@]}"}"; do
     head_object "$object" || continue
     prior_tags[$object]=$(jq -er '.Metadata["gsm-tag"] | select(type == "string")' "$tmp/head.json") || die "对象 $object 缺少 gsm-tag 元数据；请人工核对来源，不覆盖。"
     prior=${prior_tags[$object]}
     [[ $prior =~ $stable_re || $prior =~ $rc_re ]] || die "对象 $object 的 gsm-tag 无法识别；不覆盖。"
     if version_lower "$tag" "$prior"; then
-        die "对象 $object 已进入较新版本 $prior（可能是部分更新）；不允许旧任务 $tag 覆盖或补发 GitHub Release。"
+        die "对象 $object 已进入较新版本 $prior（可能是部分更新）；不允许旧任务 $tag 覆盖。"
     fi
     prior_etags[$object]=$(jq -er '.ETag | select(type == "string" and test("\\A\"[A-Za-z0-9-]+\"\\z"))' "$tmp/head.json") || die "对象 $object 缺少可用于条件写的 ETag。"
     if [[ $prior == "$tag" ]]; then
@@ -310,7 +284,7 @@ case $status in
     200)
         public_tag=$(jq -er -s 'select(length == 1) | .[0].tag | select(type == "string")' "$tmp/public") || die '公网最新索引的版本无法识别；不覆盖。'
         [[ -n ${prior_tags[$index]-} && ( $public_tag =~ $stable_re || $public_tag =~ $rc_re ) ]] || die '公网最新索引无法与源站核对；不覆盖。'
-        if version_lower "$tag" "$public_tag"; then die "公网索引已是较新版本 $public_tag；不允许旧任务覆盖或补发 GitHub Release。"; fi
+        if version_lower "$tag" "$public_tag"; then die "公网索引已是较新版本 $public_tag；不允许旧任务覆盖。"; fi
         [[ $public_tag == "${prior_tags[$index]}" ]] || die '源站与公网最新索引的版本不同；请核对缓存后用同批制品重试。'
         "${aws_cli[@]}" get-object --bucket "$GSM_S3_BUCKET" --key "$prefix/$index" "$tmp/signed" >/dev/null 2> "$tmp/aws.err" || aws_error '核对已有最新索引'
         matches_file "$tmp/signed" "$(size "$tmp/public")" "$(hash "$tmp/public")" || die '源站与公网最新索引的摘要不同；请核对缓存后重试。'
@@ -354,12 +328,12 @@ if [[ -n $public_tag && $public_tag != "$tag" ]]; then
     done < "$tmp/prior-keys"
     if (( ${#retired[@]} > 0 )); then
         printf '需人工核对并清理的退役插件精确键：\n' >&2
-        printf '  %s\n' "${retired[@]}" >&2
+        printf '  %s\n' "${retired[@]+"${retired[@]}"}" >&2
         die '退役插件仍可从源站读取；未更新最新版本，不自动删除。'
     fi
 fi
 
-for object in "${paths[@]}"; do
+for object in "${paths[@]+"${paths[@]}"}"; do
     if [[ $object == "$index" ]]; then verify_pinned_tag; fi
     if [[ ${prior_tags[$object]-} != "$tag" ]]; then
         write_started=true
@@ -373,14 +347,4 @@ for object in "${paths[@]}"; do
     verify_public "$object" "${sizes[$object]}" "${hashes[$object]}"
 done
 index_verified=true
-
-if [[ $github_exists == false ]]; then
-    verify_pinned_tag
-    flags=(--latest)
-    if [[ $prerelease == true ]]; then flags=(--latest=false --prerelease); fi
-    gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$tag" \
-        --notes-file "$tmp/github.md" "${flags[@]}" > /dev/null 2> "$tmp/gh.err" || die 'GitHub Release 创建失败；S3 不回滚，重试时将核对已有 Release 并补齐缺项。'
-    gh api "$api/releases/tags/$tag" > "$tmp/github.json" 2> "$tmp/gh.err" || die '无法回读新建 GitHub Release；请用同批制品重试。'
-    verify_github_release "$tmp/github.json"
-fi
 printf '已校验发布 %s：%s/%s\n' "$tag" "$base" "$index"

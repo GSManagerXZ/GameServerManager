@@ -1,6 +1,8 @@
 name: 打包 GSManager 4
 
 on:
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       publish_docker:
@@ -8,15 +10,13 @@ on:
         type: boolean
         default: true
       release_from_run:
-        description: 从已有标签构建补发 GitHub Release，填 Actions 运行 ID；正常构建时留空
+        description: 从历史标签的成功构建补发 GitHub Release，填 Actions 运行 ID；正常构建时留空
         type: string
         required: false
       docker_from_run:
         description: 只推送已有 Docker 镜像，填成功的「构建 Docker 镜像制品」Actions 运行 ID
         type: string
         required: false
-  push:
-    tags: ['v*']
 
 permissions:
   contents: read
@@ -24,49 +24,36 @@ permissions:
 jobs:
   inspect:
     name: 核对发行标签与已锁定提交
-    if: github.event_name == 'push' || (inputs.release_from_run == '' && inputs.docker_from_run == '')
+    if: >-
+      ${{ (github.event_name == 'release' && github.event.release.draft == false && github.event.release.prerelease == true) ||
+          (github.event_name == 'workflow_dispatch' && inputs.release_from_run == '' && inputs.docker_from_run == '') }}
     runs-on: ubuntu-22.04
     outputs:
       commit: ${{ steps.ref.outputs.commit }}
       tag_oid: ${{ steps.ref.outputs.tag_oid }}
+      tag: ${{ steps.ref.outputs.tag }}
+      release_id: ${{ steps.ref.outputs.release_id }}
+      stable: ${{ steps.ref.outputs.stable }}
       agent: ${{ steps.components.outputs.agent }}
       panel: ${{ steps.components.outputs.panel }}
-      destination: ${{ steps.destination.outputs.name }}
-      stable: ${{ steps.destination.outputs.stable }}
     steps:
       - name: 检出提交与发行标签
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ github.ref }}
           fetch-depth: 0
           persist-credentials: false
 
-      - name: 核对触发来源及发行说明
+      - name: 核对触发来源及发行标签
         id: ref
         shell: bash
-        run: bash .github/scripts/inspect-release-ref.sh RELEASE-NOTES.md
-
-      - name: 确定标签发布渠道
-        id: destination
-        if: github.event_name == 'push'
-        shell: bash
-        env:
-          DESTINATION: ${{ vars.GSM_RELEASE_DESTINATION || 'github' }}
-        run: |
-          case "$DESTINATION" in
-            github|rains3) echo "name=$DESTINATION" >> "$GITHUB_OUTPUT" ;;
-            *) echo 'GSM_RELEASE_DESTINATION 只支持 github 或 rains3。' >&2; exit 1 ;;
-          esac
-          if [[ $GITHUB_REF_NAME =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo 'stable=true' >> "$GITHUB_OUTPUT"
-          else
-            echo 'stable=false' >> "$GITHUB_OUTPUT"
-          fi
+        run: bash .github/scripts/inspect-release-ref.sh
 
       - name: 运行标签及发行脚本回归
         shell: bash
         run: |
           bash .github/scripts/test-inspect-release-ref.sh
-          bash .github/scripts/test-publish-release.sh
+          pwsh ./.github/scripts/test-receive-release-assets.ps1
 
       - name: 读取本次构建锁定的组件提交
         id: components
@@ -82,17 +69,10 @@ jobs:
             "$name=$($Matches[1])" >> $env:GITHUB_OUTPUT
           }
 
-      - name: 保存已审核的发行说明
-        if: github.event_name == 'push'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: release-notes
-          path: RELEASE-NOTES.md
-          if-no-files-found: error
-
   package:
     name: 打包 ${{ matrix.platform }} x86_64
     needs: inspect
+    if: github.event_name == 'workflow_dispatch' && inputs.release_from_run == '' && inputs.docker_from_run == ''
     runs-on: ${{ matrix.runner }}
     environment: release-signing
     strategy:
@@ -247,13 +227,75 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  publish-release:
+    name: 按标签拉取 RainS3 制品并发布原 Release
+    needs: inspect
+    if: github.event_name == 'release' && github.event.release.draft == false && github.event.release.prerelease == true
+    runs-on: ubuntu-22.04
+    # HPC 可能排队、备料、计算 30 分钟后才回读上传；默认最多轮询 3 小时。
+    timeout-minutes: 240
+    concurrency:
+      group: gsmanager4-production-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - name: 检出本批发布脚本
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.inspect.outputs.commit }}
+          persist-credentials: false
+
+      - name: 检出锁定的 Agent 构建清单
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: GSManagerXZ/GSM-agent
+          ref: ${{ needs.inspect.outputs.agent }}
+          path: GSM-agent
+          token: ${{ secrets.GSM_SUBMODULE_READ_TOKEN || github.token }}
+          persist-credentials: false
+
+      - name: 拉取并校验同批 RainS3 制品，上传原 Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.inspect.outputs.release_id }}
+          RELEASE_TAG: ${{ needs.inspect.outputs.tag }}
+          TAG_OID: ${{ needs.inspect.outputs.tag_oid }}
+          RELEASE_SHA: ${{ needs.inspect.outputs.commit }}
+          AGENT_SHA: ${{ needs.inspect.outputs.agent }}
+          PANEL_SHA: ${{ needs.inspect.outputs.panel }}
+          GSM_RELEASE_PUBLIC_BASE: https://public-files.cn-nb1.rains3.com/%E5%BC%80%E6%BA%90%E9%A1%B9%E7%9B%AE/GSManager4
+        run: |
+          ./.github/scripts/receive-release-assets.ps1 `
+            -Repository $env:GITHUB_REPOSITORY `
+            -ReleaseId $env:RELEASE_ID `
+            -Tag $env:RELEASE_TAG `
+            -TagObject $env:TAG_OID `
+            -Commit $env:RELEASE_SHA `
+            -Agent $env:AGENT_SHA `
+            -Panel $env:PANEL_SHA `
+            -PluginManifest ./GSM-agent/plugins/build-manifest.json `
+            -OutputDirectory ./release-assets `
+            -DockerInputDirectory ./docker-input `
+            -PublicBase $env:GSM_RELEASE_PUBLIC_BASE
+
+      - name: 保存同批 Linux 套件供 Docker 构建
+        if: needs.inspect.outputs.stable == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-linux-x86_64
+          path: docker-input/
+          if-no-files-found: error
+          compression-level: 0
+
   docker-build:
     name: 构建 Docker 镜像
-    needs: [inspect, package]
+    needs: [inspect, package, publish-release]
     if: >-
-      ${{ needs.package.result == 'success' && (
-        (github.event_name == 'push' && needs.inspect.outputs.stable == 'true') ||
-        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_docker)
+      ${{ !cancelled() && (
+        (github.event_name == 'release' && needs.inspect.outputs.stable == 'true' && needs.publish-release.result == 'success') ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_docker && needs.package.result == 'success')
       ) }}
     runs-on: ubuntu-22.04
     environment: release-signing
@@ -272,7 +314,7 @@ jobs:
       - name: 下载同批已复核 Linux 套件
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: linux-x86_64
+          name: ${{ github.event_name == 'release' && 'release-linux-x86_64' || 'linux-x86_64' }}
           path: docker-input
 
       - name: 独立复核 Docker 输入套件
@@ -334,7 +376,7 @@ jobs:
         (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.docker_from_run != '')
       ) }}
     runs-on: ubuntu-22.04
-    environment: ${{ github.event_name == 'push' && 'release-docker' || 'release-docker-manual' }}
+    environment: ${{ github.event_name == 'release' && 'release-docker' || 'release-docker-manual' }}
     permissions:
       actions: read
       contents: read
@@ -342,7 +384,7 @@ jobs:
       group: gsmanager4-docker-publish
       cancel-in-progress: false
     env:
-      GSM_RELEASE_TAG: ${{ github.ref_name }}
+      GSM_RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || github.ref_name }}
       GSM_RELEASE_TAG_OID: ${{ needs.inspect.outputs.tag_oid }}
     steps:
       - name: 检出本批复核脚本
@@ -401,7 +443,7 @@ jobs:
         run: bash .github/scripts/check-docker-images.sh
 
       - name: 核对远程附注标签未变
-        if: github.event_name == 'push'
+        if: github.event_name == 'release'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -446,11 +488,10 @@ jobs:
         run: docker logout || true
 
   publish-github:
-    name: 发布 GitHub Release 附件
+    name: 补发历史标签的 GitHub Release 附件
     needs: [inspect, package]
     if: >-
       ${{ !cancelled() && (
-        (github.event_name == 'push' && needs.inspect.outputs.destination == 'github' && needs.package.result == 'success') ||
         (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.release_from_run != '' && inputs.docker_from_run == '')
       ) }}
     runs-on: ubuntu-22.04
@@ -473,74 +514,3 @@ jobs:
           SOURCE_RUN_ID: ${{ inputs.release_from_run || github.run_id }}
           EXPECTED_TAG_OID: ${{ needs.inspect.outputs.tag_oid }}
         run: ./.github/scripts/publish-github-release.ps1 -Repository $env:GITHUB_REPOSITORY -RunId $env:SOURCE_RUN_ID -ExpectedTagOid $env:EXPECTED_TAG_OID
-
-  publish:
-    name: 上传 RainS3 并创建 GitHub Release
-    if: github.event_name == 'push' && needs.inspect.outputs.destination == 'rains3'
-    needs: [inspect, package]
-    runs-on: ubuntu-22.04
-    environment: release-publishing
-    concurrency:
-      group: gsmanager4-production-publish
-      cancel-in-progress: false
-    permissions:
-      contents: write
-    steps:
-      - name: 检出本批发布脚本
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ needs.inspect.outputs.commit }}
-          persist-credentials: false
-
-      - name: 下载审核通过的发行说明
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: release-notes
-          path: release-review
-
-      - name: 下载双平台制品
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          pattern: '*-x86_64'
-          path: distribution
-
-      - name: 重新核对远程标签
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_name }}
-          TAG_OID: ${{ needs.inspect.outputs.tag_oid }}
-        run: |
-          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq '.object | select(.type == "tag") | .sha')
-          [[ -n "$current" && "$current" == "$TAG_OID" ]] || {
-            echo '远端附注标签在构建后发生变化，已停止发行。' >&2
-            exit 1
-          }
-
-      - name: 确认 AWS CLI 支持条件写入参数
-        shell: bash
-        run: |
-          aws s3api put-object --generate-cli-skeleton input | jq -e 'has("IfMatch") and has("IfNoneMatch")' >/dev/null || {
-            echo '当前 AWS CLI 不支持 S3 条件写入；请使用支持两个条件参数的 AWS CLI v2 后重试。' >&2
-            exit 1
-          }
-
-      - name: 核对分发制品、上传并发布发行说明
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_name }}
-          TAG_OID: ${{ needs.inspect.outputs.tag_oid }}
-          RELEASE_SHA: ${{ needs.inspect.outputs.commit }}
-          AGENT_SHA: ${{ needs.inspect.outputs.agent }}
-          PANEL_SHA: ${{ needs.inspect.outputs.panel }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.GSM_S3_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.GSM_S3_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: ${{ vars.GSM_S3_REGION }}
-          GSM_S3_ENDPOINT: https://cn-nb1.rains3.com
-          GSM_S3_BUCKET: public-files
-          GSM_S3_PREFIX: 开源项目/GSManager4
-          GSM_S3_PUBLIC_BASE: https://public-files.cn-nb1.rains3.com/%E5%BC%80%E6%BA%90%E9%A1%B9%E7%9B%AE/GSManager4
-        run: |
-          bash .github/scripts/publish-release.sh distribution "$RELEASE_TAG" "$RELEASE_SHA" \
-            "$AGENT_SHA" "$PANEL_SHA" release-review/RELEASE-NOTES.md

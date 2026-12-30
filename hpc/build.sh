@@ -17,19 +17,26 @@ fi
 read -r GSM_RELEASE_PUBLIC_KEY_HEX extra < "$project/build.inputs"
 [[ -z $extra && $GSM_RELEASE_PUBLIC_KEY_HEX =~ ^[a-f0-9]{64}$ ]] || exit 5
 if ! declare -F online >/dev/null; then online() { "$@"; }; fi
+source_url() {
+    if [[ ${GSM_LOGIN_PUBLIC_GIT:-} == 1 ]]; then
+        printf 'https://github.com/GSManagerXZ/%s.git\n' "$1"
+    else
+        printf 'ssh://git@gh-scnet-%s/GSManagerXZ/%s.git\n' "${1,,}" "$1"
+    fi
+}
 # Never merge into a checkout. Serialize fetches, then use the exact object IDs
 # even if another job advances the remote-tracking refs during this build.
 {
     flock -w 120 9 || { echo 'Cannot lock source refresh; retry later.' >&2; exit 6; }
     for repo in GSM-agent GSM-panel; do
-        url="ssh://git@gh-scnet-${repo,,}/GSManagerXZ/$repo.git"
+        url=$(source_url "$repo")
         (
             cd "$project/$repo"
             online timeout 90s git fetch --no-tags --no-recurse-submodules "$url" refs/heads/main:refs/remotes/github/main </dev/null
         ) || { echo "$repo: GitHub fetch failed; refusing cached code." >&2; exit 6; }
     done
     for repo in GSM-agent GSM-panel; do
-        url="ssh://git@gh-scnet-${repo,,}/GSManagerXZ/$repo.git"
+        url=$(source_url "$repo")
         rev=$(cd "$project/$repo" && git rev-parse --verify 'refs/remotes/github/main^{commit}')
         tip=$(cd "$project/$repo" && online timeout 45s git ls-remote --exit-code "$url" refs/heads/main </dev/null) || {
             echo "$repo: cannot confirm GitHub main; retry source refresh." >&2; exit 6;
