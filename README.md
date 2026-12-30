@@ -12,6 +12,7 @@
   <img alt="Linux x86_64" src="https://img.shields.io/badge/Linux-x86__64-b76116">
   <a href="docker/compose.yaml"><img alt="Docker Compose" src="https://img.shields.io/badge/Docker-Compose-086dd7?logo=docker&amp;logoColor=white"></a>
 </p>
+<img width="2000" height="1045" alt="01-dashboard-overview" src="https://github.com/user-attachments/assets/01deb52a-a088-49c6-b06c-d7443ae0d23a" />
 
 用 GSManager 部署 Minecraft Java 或受支持的 Steam 游戏服务端，也可以接管已有实例。开服后，在同一个面板里控制启停、查看实时日志、编辑配置和管理存档。
 
