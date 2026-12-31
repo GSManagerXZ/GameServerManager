@@ -1,4 +1,4 @@
-# Sourced only on the login node, by submit.sh.
+# Sourced by submit.sh on the login node; run directly only in the upload job.
 export GSM_RELEASE_GIT_URL=https://github.com/GSManagerXZ/GameServerManager.git
 
 release_error() { printf '[release] %s\n' "$*" >&2; fail release_config; }
@@ -10,20 +10,27 @@ release_git() { online timeout 180s git -c credential.helper= "$@"; }
 release_preflight() {
     local cmd
     if private_dir "$project/cache/release-tools"; then export PATH="$project/cache/release-tools:$PATH"; fi
-    for cmd in aws jq curl unzip zipinfo sacct squeue; do
-        command -v "$cmd" >/dev/null || release_error "Missing login-node tool: $cmd"
+    for cmd in aws jq curl unzip zipinfo flock; do
+        command -v "$cmd" >/dev/null || release_error "Missing release tool: $cmd"
     done
+    unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN
+    if [[ ! ${AWS_PROFILE:-} ]]; then unset AWS_PROFILE; fi
+    if [[ ! ${AWS_DEFAULT_PROFILE:-} ]]; then unset AWS_DEFAULT_PROFILE; fi
     export AWS_PAGER='' AWS_CLI_AUTO_PROMPT=off AWS_EC2_METADATA_DISABLED=true AWS_DEFAULT_REGION=rainyun
     aws s3api put-object --generate-cli-skeleton input | jq -e 'has("IfMatch") and has("IfNoneMatch")' >/dev/null ||
-        release_error 'The login-node AWS CLI must support conditional PUT (IfMatch and IfNoneMatch).'
-    if [[ ! ${AWS_PROFILE:-}${AWS_DEFAULT_PROFILE:-}${AWS_ACCESS_KEY_ID:-}${AWS_SECRET_ACCESS_KEY:-} ]] &&
+        release_error 'AWS CLI must support conditional PUT (IfMatch and IfNoneMatch).'
+    if [[ ! ${AWS_PROFILE:-}${AWS_DEFAULT_PROFILE:-} ]] &&
         aws configure get aws_access_key_id --profile gsmanager-rains3 >/dev/null 2>&1; then
         export AWS_PROFILE=gsmanager-rains3
     fi
-    if [[ ! ${AWS_ACCESS_KEY_ID:-} || ! ${AWS_SECRET_ACCESS_KEY:-} ]]; then
-        aws configure get aws_access_key_id >/dev/null && aws configure get aws_secret_access_key >/dev/null ||
-            release_error 'RainS3 credentials not found. Run aws configure --profile gsmanager-rains3 or check your AWS overrides, then retry.'
-    fi
+    aws configure get aws_access_key_id >/dev/null && aws configure get aws_secret_access_key >/dev/null ||
+        release_error 'Shared RainS3 profile not found. Run aws configure --profile gsmanager-rains3, then retry.'
+}
+
+check_upload_proxy() {
+    local file=$HOME/.config/proxy-url value
+    [[ -f $file && -O $file && ! -L $file && $(stat -c %a:%h "$file") == 600:1 ]] &&
+        IFS= read -r value < "$file" && [[ $value =~ ^http://([^/@[:space:]]+@)?[a-zA-Z0-9.-]+:[0-9]+/?$ ]] || fail upload_proxy
 }
 
 release_source() {
@@ -69,7 +76,7 @@ release_source() {
 }
 
 read_release_record() {
-    private_dir "$job" && read_receipt || fail bad_resume
+    private_dir "$job" || fail bad_resume
     (
         cd "$job"
         for f in approved.sha256 inputs.sha256 source.sha256 request release.ref release-notes.md; do
@@ -89,48 +96,84 @@ read_release_record() {
         $agent =~ ^[a-f0-9]{40}$ && $panel =~ ^[a-f0-9]{40}$ ]] || fail bad_resume
 }
 
-read_resume() {
-    release_preflight
-    wait_and_publish
+accounting_state() {
+    local id=$1 rows
+    shift
+    rows=$(slurm timeout 30s sacct "$@" -n -P -j "$id" -o JobIDRaw,State%32,ExitCode) || return
+    awk -F'|' -v id="$id" '$1==id {split($2,state," "); sub(/\+$/,"",state[1]); result=state[1] ":" $3; n++} END {if(n!=1) exit 1; print result}' <<< "$rows"
 }
 
-wait_and_publish() {
-    read_release_record
-    msg release_wait
-    local rows id row_state row_code state code seen queued last= failed=0
-    while :; do
-        seen=
-        if rows=$(slurm timeout 30s sacct "${cluster_args[@]+"${cluster_args[@]}"}" -n -P -j "$number" -o JobIDRaw,State%32,ExitCode); then
-            while IFS='|' read -r id row_state row_code; do
-                [[ $id == "$number" ]] || continue
-                [[ ! $seen ]] || release_error "Ambiguous Slurm accounting for job $number."
-                seen=1
-                state=${row_state%% *}; state=${state%+}; code=$row_code
-                if [[ $state/$code != "$last" ]]; then
-                    last=$state/$code
-                    printf 'Slurm %s: %s\n' "$number" "$last"
-                fi
-            done <<< "$rows"
-        fi
-        if [[ $seen ]]; then
-            failed=0
+submit_release_upload() (
+    local digest=${1:-} build=$number state attempt= name=gsm-upload-${job##*.}
+    local snapshot='^[a-f0-9]{64}  (hpc/(release-login\.sh|publish-rains3\.sh|login\.zh)|agent\.tar)$'
+    local -a build_cluster=("${cluster_args[@]+"${cluster_args[@]}"}") dependency=()
+    [[ -f $job/hpc/release-login.sh ]] || fail legacy_release
+    cd "$job"
+    printf 'upload_job_name=%s\n' "$name"
+    exec 8> .upload-submit.lock
+    flock -n 8 || fail upload_busy
+    if [[ -e upload.receipt || -L upload.receipt ]]; then
+        read_receipt "$job/upload.receipt" || fail upload_unknown
+        state=$(accounting_state "$number" "${cluster_args[@]+"${cluster_args[@]}"}") || state=UNKNOWN
+        printf 'Upload Job ID: %s; state=%s\ntail -f %q\n' "$number" "$state" "$job/upload-$number.log"
+        if [[ ! $digest ]]; then
             case $state in
-                COMPLETED) [[ $code == 0:0 ]] || fail release_job_failed; break;;
-                BOOT_FAIL|CANCELLED|DEADLINE|FAILED|NODE_FAIL|OUT_OF_MEMORY|PREEMPTED|REVOKED|SPECIAL_EXIT|TIMEOUT) fail release_job_failed;;
+                COMPLETED:0:0) return 0;;
+                COMPLETED:*|BOOT_FAIL:*|CANCELLED:*|DEADLINE:*|FAILED:*|NODE_FAIL:*|OUT_OF_MEMORY:*|PREEMPTED:*|REVOKED:*|SPECIAL_EXIT:*|TIMEOUT:*) attempt=$number;;
+                *) msg upload_existing; return 0;;
             esac
-        elif queued=$(slurm timeout 30s squeue "${cluster_args[@]+"${cluster_args[@]}"}" -h -j "$number" -o '%i' 2>/dev/null) &&
-            grep -Fxq -- "$number" <<< "$queued"; then
-            failed=0
         else
-            failed=$((failed+1))
-            ((failed < 20)) || release_error "Slurm cannot locate job $number in the queue or accounting; verify it before resuming."
+            msg upload_existing; return 0
         fi
-        sleep 15
-    done
+    fi
+    if [[ $digest ]]; then
+        dependency=(--dependency="afterok:$build" --kill-on-invalid-dep=yes)
+    else
+        # A completed build may be too old for Slurm to accept a new dependency.
+        state=$(accounting_state "$build" "${build_cluster[@]+"${build_cluster[@]}"}") || state=UNKNOWN
+        printf 'Build Job ID: %s; state=%s\n' "$build" "$state"
+        [[ $state == COMPLETED:0:0 ]] || fail release_job_failed
+        read_release_record
+        release_preflight
+        check_upload_proxy
+        digest=$(sha256sum source.sha256); digest=${digest%% *}
+    fi
+    if [[ $attempt ]]; then mv -T -- upload.receipt "upload.receipt.$attempt" || fail upload_unknown; fi
+    # An empty or malformed receipt is ambiguous and must not be overwritten.
+    # Configure the proxy only in this submission; scheduler arguments contain no credential values.
+    if ! slurm env AWS_PROFILE="${AWS_PROFILE:-}" AWS_DEFAULT_PROFILE="${AWS_DEFAULT_PROFILE:-}" \
+        AWS_CONFIG_FILE="${AWS_CONFIG_FILE:-$HOME/.aws/config}" AWS_SHARED_CREDENTIALS_FILE="${AWS_SHARED_CREDENTIALS_FILE:-$HOME/.aws/credentials}" \
+        sbatch "${build_cluster[@]+"${build_cluster[@]}"}" --parsable --no-requeue \
+        --export=HOME,PATH,USER,AWS_PROFILE,AWS_DEFAULT_PROFILE,AWS_CONFIG_FILE,AWS_SHARED_CREDENTIALS_FILE \
+        --job-name="$name" --partition=kshctest --nodes=1 --ntasks=1 --mem=1G --time=01:00:00 \
+        "${dependency[@]+"${dependency[@]}"}" --chdir="$job" --output="$job/upload-%j.log" --error="$job/upload-%j.log" \
+        --wrap="set +x
+set -eu
+export LC_ALL=C
+printf '%s  source.sha256\n' '$digest' | sha256sum --strict -c -
+test \"\$(grep -Ec '$snapshot' source.sha256)\" = 4
+grep -E '$snapshot' source.sha256 | sha256sum --strict -c -
+cfg=\$HOME/.config/proxy-url
+if [ ! -f \"\$cfg\" ] || [ -L \"\$cfg\" ] || [ \"\$(stat -c %a:%h:%u \"\$cfg\")\" != \"600:1:\$(id -u)\" ] ||
+   ! IFS= read -r proxy < \"\$cfg\" || ! printf '%s\n' \"\$proxy\" | grep -Eq '^http://([^/@[:space:]]+@)?[a-zA-Z0-9.-]+:[0-9]+/?$'; then
+    printf '%s\n' 'Upload proxy is not configured; verify the shared private proxy file before retrying.' >&2
+    exit 2
+fi
+export http_proxy=\"\$proxy\" https_proxy=\"\$proxy\" HTTP_PROXY=\"\$proxy\" HTTPS_PROXY=\"\$proxy\"
+unset proxy ALL_PROXY all_proxy NO_PROXY no_proxy
+exec /bin/bash hpc/release-login.sh" > upload.receipt || ! read_receipt "$job/upload.receipt"; then
+        fail upload_unknown
+    fi
+    if [[ ${dependency[0]:-} ]]; then msg upload_wait_build; else msg upload_submitted; fi
+    printf 'Upload Job ID: %s\nsqueue -j %s\ntail -f %q\n' "$number" "$number" "$job/upload-$number.log"
+)
+
+publish_release() {
+    read_release_record
     msg release_upload
     trap 'rc=$?; printf "[release] %s:%s status %s\n" "${BASH_SOURCE[0]}" "$LINENO" "$rc" >&2; msg release_config >&2' ERR
     (
-        flock -x -w 300 9 || release_error 'Another login process is uploading to RainS3; resume this job later.'
+        flock -x -w 300 9 || release_error 'Another job is uploading to RainS3; retry this batch later.'
         upload_batch
     ) 9> "$project/dist/.rain-release.lock"
 }
@@ -176,5 +219,24 @@ upload_batch() (
     export GSM_S3_ENDPOINT=https://cn-nb1.rains3.com GSM_S3_BUCKET=public-files
     GSM_S3_PREFIX=$(printf '\345\274\200\346\272\220\351\241\271\347\233\256/GSManager4')
     export GSM_S3_PREFIX GSM_S3_PUBLIC_BASE=https://public-files.cn-nb1.rains3.com/%E5%BC%80%E6%BA%90%E9%A1%B9%E7%9B%AE/GSManager4
-    online env TAG_OID="$tag_oid" /bin/bash "$here/publish-rains3.sh" "$stage" "$tag" "$main" "$agent" "$panel" "$job/release-notes.md"
+    TAG_OID="$tag_oid" /bin/bash "$here/publish-rains3.sh" "$stage" "$tag" "$main" "$agent" "$panel" "$job/release-notes.md" \
+        2> >(perl -pe 'BEGIN { $|=1; $p=$ENV{https_proxy} } s/\Q$p\E/[proxy]/g if length $p; s{https?://[^/\s]+\@}{[redacted]\@}g' >&2)
 )
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    set +x
+    set -Eeuo pipefail
+    umask 077
+    [[ ${SLURM_JOB_ID:-} =~ ^[1-9][0-9]*$ && ${https_proxy:-} ]] || exit 2
+    job=$(pwd -P)
+    here=$job/hpc
+    declare -A text=()
+    while read -r k v; do text[$k]=$v; done < "$here/login.zh"
+    msg() { printf '%s\n' "${text[$1]}"; }
+    fail() { msg "$1" >&2; exit 2; }
+    stable='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
+    IFS= read -r project < "$job/request"
+    private_dir "$project/dist" || fail bad_resume
+    release_preflight
+    publish_release
+fi

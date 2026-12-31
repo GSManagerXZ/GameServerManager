@@ -14,8 +14,9 @@ stable='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
 . "$here/release-login.sh"
 (
     unset AWS_PROFILE AWS_DEFAULT_PROFILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
-    sacct() { return 0; }; squeue() { return 0; }
+    flock() { return 0; }
     aws() {
+        [[ ! ${AWS_ACCESS_KEY_ID:-}${AWS_SECRET_ACCESS_KEY:-} ]] || return 8
         case $* in
             's3api put-object --generate-cli-skeleton input') printf '{"IfMatch":"","IfNoneMatch":""}\n';;
             'configure get aws_access_key_id --profile gsmanager-rains3') [[ $scenario == auto ]];;
@@ -33,8 +34,8 @@ stable='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
     unset AWS_DEFAULT_PROFILE
     expected_profile='' scenario=default release_preflight
     [[ ! ${AWS_PROFILE:-} ]]
-    AWS_ACCESS_KEY_ID=fixture AWS_SECRET_ACCESS_KEY=fixture scenario=missing release_preflight
-    [[ ! ${AWS_PROFILE:-} ]]
+    AWS_ACCESS_KEY_ID=fixture AWS_SECRET_ACCESS_KEY=fixture expected_profile='' scenario=default release_preflight
+    [[ ! ${AWS_PROFILE:-}${AWS_ACCESS_KEY_ID:-}${AWS_SECRET_ACCESS_KEY:-} ]]
     if (expected_profile='' scenario=missing; release_preflight); then exit 1; fi
 )
 (
@@ -70,26 +71,9 @@ stable='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
 )
 printf 'Release login credential and independent tag source fixtures passed.\n'
 
-read_receipt() { number=42; cluster_args=(-M kunshan); }
-slurm() {
-    if [[ $* == 'timeout 30s squeue -M kunshan -h -j 42 -o %i' && $scenario == queue ]]; then
-        printf '42\n'; return
-    fi
-    [[ $* == 'timeout 30s sacct -M kunshan -n -P -j 42 -o JobIDRaw,State%32,ExitCode' ]]
-    printf '42.batch|COMPLETED|0:0\n'
-    case $scenario in
-        fail) printf '42|FAILED|1:0\n';;
-        exit) printf '42|COMPLETED|1:0\n';;
-        ambiguous) printf '42|COMPLETED|0:0\n42|RUNNING|0:0\n';;
-        pending)
-            if [[ ! -e $t/waited ]]; then printf '42|PENDING|0:0\n'; else printf '42|COMPLETED|0:0\n'; fi;;
-        queue) if [[ -e $t/waited ]]; then printf '42|COMPLETED|0:0\n'; fi;;
-        success) printf '42|COMPLETED|0:0\n';;
-    esac
-}
-sleep() { [[ $1 == 15 ]]; touch "$t/waited"; }
 upload_batch() {
-    [[ $tag == v4.0.0 && $agent == $(printf '%040d' 2) && -e $t/waited ]]; touch "$t/uploaded";
+    [[ $tag == v4.0.0 && $agent == $(printf '%040d' 2) ]]
+    touch "$t/uploaded"
 }
 (
     cd "$job"
@@ -100,29 +84,25 @@ upload_batch() {
     sha256sum source.sha256 > inputs.sha256
     sha256sum inputs.sha256 > approved.sha256
 )
-for scenario in fail exit ambiguous; do
-    if (wait_and_publish); then exit 1; fi
-    [[ ! -e $t/uploaded && ! -e $t/waited ]]
-done
-for scenario in pending queue; do
-    wait_and_publish
-    [[ -f $t/uploaded && -f $t/waited ]]
-    rm -- "$t/uploaded" "$t/waited"
-done
+publish_release
+[[ -f $t/uploaded ]]
+rm -- "$t/uploaded"
 printf 'modified\n' >> "$job/release-notes.md"
-if (wait_and_publish); then exit 1; fi
+if (publish_release); then exit 1; fi
 [[ ! -e $t/uploaded ]]
-printf 'Release login accounting and provenance fixture passed.\n'
+printf 'Release upload provenance fixture passed.\n'
 
 . "$here/release-login.sh"
-online() {
-    [[ $1 == env && $2 == "TAG_OID=$tag_oid" && $3 == /bin/bash && $4 == "$here/publish-rains3.sh" ]]
-    [[ $6 == "$tag" && $7 == "$main" && $8 == "$agent" && $9 == "$panel" ]]
-    jq -e '.layoutVersion == 2 and (.plugins | map(.id)) == ["common", "lin"]' "$5/linux-x86_64/inventory.json"
-    jq -e '.layoutVersion == 2 and (.plugins | map(.id)) == ["common"]' "$5/windows-x86_64/inventory.json"
-    touch "$t/staged"
-}
 tag=v4.0.0 main=$(printf '%040d' 1) agent=$(printf '%040d' 2) panel=$(printf '%040d' 3) tag_oid=$(printf '%040d' 4)
+export t tag main agent panel
+here=$t
+cat > "$here/publish-rains3.sh" <<'SH'
+set -eu
+[[ $2 == "$tag" && $3 == "$main" && $4 == "$agent" && $5 == "$panel" && $TAG_OID == $(printf '%040d' 4) ]]
+jq -e '.layoutVersion == 2 and (.plugins | map(.id)) == ["common", "lin"]' "$1/linux-x86_64/inventory.json"
+jq -e '.layoutVersion == 2 and (.plugins | map(.id)) == ["common"]' "$1/windows-x86_64/inventory.json"
+touch "$t/staged"
+SH
 mkdir -p "$t/GSM-agent/plugins" "$job/release-batch/plugins/"{linux,windows}-x86_64
 printf '%s\n' '{"plugins":[{"id":"common","version":"1.0.0+build"},{"id":"lin","version":"1.0.0","supportedTargets":[{"os":"linux","arch":"x86_64"}]}]}' > "$t/GSM-agent/plugins/build-manifest.json"
 tar -cf "$job/agent.tar" -C "$t" GSM-agent/plugins/build-manifest.json

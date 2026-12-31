@@ -53,7 +53,7 @@ target=$project/dist/$out
 if [[ $action != list && $action != resume ]]; then
     printf 'mode=%s plugins=%s platform=%s output=%s\n' "$mode" "${ids:--}" "$platform" "$target"
     msg resources
-    if [[ $tag ]]; then printf 'release=%s\n' "$tag"; fi
+    if [[ $tag ]]; then printf 'release=%s\n' "$tag"; msg upload_resources; fi
 fi
 [[ $action != dry-run ]] || exit 0
 [[ -z ${SLURM_JOB_ID:-} ]] || { echo 'Run submit.sh on the login node.' >&2; exit 2; }
@@ -79,9 +79,9 @@ online() (
 jobs=$HOME/scnet-hpc-jobs
 slurm() { env -i HOME="$HOME" PATH="$PATH" USER="$(id -un)" "$@"; }
 read_receipt() {
-    local receipt
-    [[ -f $job/slurm.receipt && ! -L $job/slurm.receipt ]] || return 1
-    receipt=$(<"$job/slurm.receipt") || return
+    local file=${1:-$job/slurm.receipt} receipt
+    [[ -f $file && ! -L $file ]] || return 1
+    receipt=$(<"$file") || return
     [[ $receipt =~ ^([1-9][0-9]*)(\;([A-Za-z0-9_.-]+))?$ ]] || return 1
     number=${BASH_REMATCH[1]}
     cluster_args=()
@@ -91,11 +91,12 @@ if [[ $tag || $action == resume ]]; then . "$here/release-login.sh"; fi
 if [[ $action == resume ]]; then
     [[ $resume == "$jobs/"* && ${resume#"$jobs/"} =~ ^gsm-manual\.[A-Za-z0-9]{12}$ ]] || fail bad_resume
     job=$resume
-    read_resume
+    private_dir "$job" && read_receipt || fail bad_resume
+    submit_release_upload
     exit 0
 fi
 if [[ $tag ]]; then
-    if [[ $action == submit ]]; then release_preflight; fi
+    if [[ $action == submit ]]; then release_preflight; check_upload_proxy; fi
     release_source
     revs="tag=$tag main=$main agent=$agent panel=$panel"
     printf '%s\n' "$revs"
@@ -153,12 +154,13 @@ printf '%s\n' "$selection" > selection
 (cd "$project/GSM-agent" && git archive --prefix=GSM-agent/ "$agent") > agent.tar
 (cd "$project/GSM-panel" && git archive --prefix=GSM-panel/ "$panel") > panel.tar
 printf 'source=%ss\n' "$SECONDS"
-source_files=(request selection build.inputs hpc/* agent.tar panel.tar)
 if [[ $tag && $action == submit ]]; then
+    cp "$here"/{release-login.sh,publish-rains3.sh,login.zh} hpc/
     printf '%s\n' "$tag" "$main" "$tag_oid" > release.ref
     printf 'Release: <%s/releases/tag/%s>\n' "${GSM_RELEASE_GIT_URL%.git}" "$tag" > release-notes.md
-    source_files+=(release.ref release-notes.md)
 fi
+source_files=(request selection build.inputs hpc/* agent.tar panel.tar)
+if [[ -f release.ref ]]; then source_files+=(release.ref release-notes.md); fi
 name=gsm-${job##*.}
 check_partition() { whichpartition | awk '$1=="kshctest" && $NF ~ /(^|,)2\.33(,|$)/ {ok=1} END{exit !ok}'; }
 submit_job() {
@@ -178,6 +180,7 @@ cleanup_hold() {
         if slurm scancel "${cluster_args[@]+"${cluster_args[@]}"}" "$number"; then
             msg cancel_requested >&2
             printf 'Job ID: %s\n' "$number" >&2
+            if [[ $tag && -e $job/upload.receipt ]]; then msg upload_cancel_dependency >&2; fi
             exit "$rc"
         fi
         msg cancel_unknown >&2
@@ -206,12 +209,13 @@ if [[ $action == submit && $mode == full ]]; then
     held=1
     msg held
     printf 'Job ID: %s\n' "$number"
+    if [[ $tag ]]; then submit_release_upload "$source_digest"; fi
     source_files=(source.sha256)
 fi
 msg deps
 started=$SECONDS
 ( . "$here/prepare.sh" )
-if [[ ! $tag ]]; then unset login_proxy; fi
+unset login_proxy
 printf 'dependencies=%ss\n' "$((SECONDS-started))"
 sha256sum "${source_files[@]}" deps.tar downloads/* > inputs.sha256
 digest=$(sha256sum inputs.sha256); digest=${digest%% *}
@@ -221,7 +225,8 @@ if ((held)); then msg held_ready; else msg ready; fi
 if ((!held)); then check_partition; fi
 printf '%s\nmode=%s platform=%s output=%s\n%s\n' "$revs" "$mode" "$platform" "$target" "$selection"
 msg resources
-if ((held)); then prompt=confirm_release; else prompt=confirm; fi
+if [[ $tag ]]; then msg upload_resources; prompt=confirm_publish
+elif ((held)); then prompt=confirm_release; else prompt=confirm; fi
 if ! read -r -p "${text[$prompt]}" answer || [[ $answer != yes ]]; then
     if ((!held)); then msg cancel; fi
     exit 0
@@ -230,16 +235,12 @@ touch inputs.sha256
 if ((held)); then
     printf '%s  inputs.sha256\n' "$digest" > approved.tmp
     mv -T -- approved.tmp approved.sha256
+    if [[ $tag ]]; then printf './submit.sh --resume-release %q\n' "$job"; fi
     release_attempted=1
     if ! slurm scontrol "${cluster_args[@]+"${cluster_args[@]}"}" release "$number"; then exit 2; fi
     trap - EXIT ERR INT HUP TERM
     printf 'Job ID: %s\nsqueue -j %s\ntail -f %s/build.log\n' "$number" "$number" "$job"
-    if [[ $tag ]]; then
-        printf './submit.sh --resume-release %s\n' "$job"
-        wait_and_publish
-    else
-        msg released
-    fi
+    msg released
     exit 0
 fi
 trap - ERR

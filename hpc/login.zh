@@ -3,7 +3,7 @@ choose 选择：
 plugins 插件 ID（多个用英文逗号分隔）：
 platform 平台 linux / windows / both [both]：
 output 输出文件夹 [latest]：
-usage 用法：./submit.sh [full | agent | panel | plugins ID[,ID...] | release 标签 | --list-plugins] [--platform linux|windows|both] [--output 名称] [--prepare-only | --dry-run]；断线后：./submit.sh --resume-release 原绝对作业目录
+usage 用法：./submit.sh [full | agent | panel | plugins ID[,ID...] | release 标签 | --list-plugins] [--platform linux|windows|both] [--output 名称] [--prepare-only | --dry-run]；查看或补提上传：./submit.sh --resume-release 原绝对作业目录
 help 无参数打开菜单。--prepare-only 通过代理拉取和准备依赖但不提交；--dry-run 只预览本地参数，不联网。默认双平台全量，输出 dist/latest，同名文件替换。
 bad 参数不合法、重复或缺少值，请检查 --help 后重试。
 tag 发行标签：
@@ -11,20 +11,29 @@ bad_tag 发行只支持双平台及 v主.次.修订 或 v主.次.修订-rc.序�
 bad_resume 无法核对原发行的作业目录、提交回执或批准清单；不要重复提交，请先检查原始作业信息。
 folder 输出名必须是字母或数字开头的单级目录名，只能包含英文、数字、点、下划线和短横线。
 resources 昆山 kshctest · 1 节点 · 16 核 · 32 GiB · 30 分钟 · glibc 2.33 独占，可能按整节点计费。
+upload_resources 雨云上传作业：昆山 kshctest · 1 节点 · 1 核 · 1 GiB · 1 小时 · 非独占，使用默认 glibc。
 fetch 正在通过登录节点代理拉取 GitHub 两仓 main 并核对版本…
 fetch_failed 组件源码预检失败。请核对上方的仓库、代理和 Git 错误；未创建保留作业，可以修复后重试。
 release_fetch 正在经登录代理核对公开主仓的标签和两仓锁定提交…
 release_config 发行预检失败。请核对上方的工具、凭据、源码或标签错误；不要用旧包继续。
-release_wait 已解除保留；登录端将等待该 Slurm 作业成功，再自动上传同批制品。断线后按上方命令接回原任务。
-release_job_failed Slurm 未确认该作业成功；不会上传。请按原作业号检查终态、退出码和构建日志。
-release_upload 正在校验并上传本次 HPC 制品；如中断按原作业目录恢复，不重新编译或提交。
+release_job_failed Slurm 未确认编译作业成功；不补提上传。请按原作业号检查状态、退出码和构建日志。
+release_upload 正在校验并上传本次编译作业的制品；如果失败，按原作业目录补提上传，不重新编译。
+upload_proxy 上传作业需要账号共享目录中的私有代理文件 ~/.config/proxy-url，不能只在登录会话里设置代理。
+upload_wait_build 已创建上传作业，仅在原编译作业成功后自动运行。现在继续备料，仍需确认才能解除编译保留。
+upload_submitted 已补提上传作业，不重新编译。现在可以退出登录终端。
+upload_cancel_dependency 上传作业不会因编译取消而开始；依赖失效后由 Slurm 取消，终态请按上传作业号核对。
+upload_unknown 上传作业回执不明确。请按上方上传作业名核对队列和历史；不会自动重复提交。
+upload_busy 正有另一进程处理该批次的上传回执；请稍后再查，不要重复提交。
+upload_existing 已有上传作业，尚未确认失败；不重复提交。
+legacy_release 原作业未保存独立上传所需的脚本；请使用提交该作业时的脚本版本恢复。
 proxy 代理不可用。请检查登录账号的私有配置或 GSM_LOGIN_PROXY 变量，不会回退直连。
 deps 准备锁文件指定的依赖并检查离线可用性，仅补齐缓存缺项…
 ready 准备完成，未提交。计算端将使用本次快照，不再联网。
-held 已创建保留作业，尚不能排队运行，不占计算节点。现在准备依赖。
+held 已创建保留作业，尚不能排队运行，不占计算节点。
 held_ready 离线输入准备完成；作业仍处于保留状态，尚不会运行。
 confirm 确认上述代码可以签名并提交该作业？输入 yes 确认，其他取消：
 confirm_release 确认允许对上述代码签名，并解除保留让这份作业排队？输入 yes 确认，其他取消：
+confirm_publish 确认解除编译作业的保留、允许签名，并在编译成功后自动上传同批制品？输入 yes 确认，其他取消：
 cancel 已取消，未提交作业。
 cancel_requested Slurm 已接受取消本次保留作业的请求；如需确认终态，请按作业号查看。
 cancel_unknown 未确认保留作业已取消。请按下方编号和作业名核对状态，勿直接重提。
