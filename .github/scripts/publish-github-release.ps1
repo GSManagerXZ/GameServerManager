@@ -240,11 +240,17 @@ function Get-ExpectedAssets([string] $Root, $Manifest, [string] $AgentCommit, [s
             $path = Join-Path $pluginDir $name
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { Fail "$suffix 缺少 $name。" }
             $sha = Get-Sha256 $path
-            if ($common.ContainsKey($name)) {
-                if ($common[$name].Sha256 -cne $sha) { Fail "双平台的 $name 内容不一致；停止发布。" }
-            } else {
-                $common[$name] = @{ Path = $path; Bytes = [long](Get-Item -LiteralPath $path).Length; Sha256 = $sha }
+            if ($common.ContainsKey($name) -and $common[$name].Sha256 -cne $sha) {
+                if ($name -cne 'LICENSE-GSM-agent.txt') { Fail "双平台的 $name 内容不一致；停止发布。" }
+                # 补发旧制品时仅接受 Windows 的 CRLF 差异；Latin1 保证比较不丢失任何字节。
+                $windows = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($common[$name].Path))
+                $linux = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($path))
+                if (-not [string]::Equals($windows.Replace("`r`n", "`n"), $linux, [StringComparison]::Ordinal)) {
+                    Fail "双平台的 $name 内容不一致（不只是换行差异）；停止发布。"
+                }
             }
+            # 公共附件取 Linux 原件，其摘要仍按实际上传字节计算。
+            $common[$name] = @{ Path = $path; Bytes = [long](Get-Item -LiteralPath $path).Length; Sha256 = $sha }
         }
 
         if ($null -ne $inventory.layoutVersion) {

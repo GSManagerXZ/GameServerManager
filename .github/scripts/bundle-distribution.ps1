@@ -1,3 +1,4 @@
+#Requires -Version 7.4
 param(
     [Parameter(Mandatory)] [ValidateSet('windows', 'linux')] [string] $Platform,
     [Parameter(Mandatory)] [string] $BuildRoot,
@@ -72,8 +73,11 @@ try {
 
     $agentLicense = 'LICENSE-GSM-agent.txt'
     $panelLicense = 'LICENSE-GSM-panel.txt'
-    Copy-Item -LiteralPath (Join-Path $root 'GSM-agent/LICENSE') -Destination (Join-Path $temp $agentLicense)
-    Copy-Item -LiteralPath (Join-Path $root 'GSM-panel/LICENSE') -Destination (Join-Path $temp $panelLicense)
+    # 直接写入 Git blob 原字节，不经过检出或归档的文本转换。
+    foreach ($component in @{ Repo = 'GSM-agent'; Commit = $agent; Name = $agentLicense },
+                           @{ Repo = 'GSM-panel'; Commit = $panel; Name = $panelLicense }) {
+        git -C (Join-Path $root $component.Repo) cat-file blob "$($component.Commit):LICENSE" > (Join-Path $temp $component.Name)
+    }
     $source = 'SOURCE.txt'
     $sourceText = "Agent、Panel 与随附插件及安装入口的构建提交（需有仓库读取权限）：`nhttps://github.com/GSManagerXZ/GSM-agent/tree/$agent`nhttps://github.com/GSManagerXZ/GSM-panel/tree/$panel`n发行包不附源码归档。`n"
     [IO.File]::WriteAllText((Join-Path $temp $source), $sourceText)

@@ -75,6 +75,8 @@ cd "$HOME/Code/GSManager4/hpc"
 
 **签名与封套：** 外层 ZIP 不是签名主体；签名内包按 ZIP Store 保留原字节。Linux 外层另在 `web-upgrade/file-components-linux-x86_64.tar.gz` 中保留同批签名 `file.manager` 独立包的原件（包含执行器），不另发附件。签名后从组合原件取得 SHA-256，只重建使用该摘要及发行公钥的 Linux 安装入口，不把私钥带入重编；脚本重新核对入口和套件摘要。旧套件没有此组合仍兼容补发；不能把其他批次组合放入当前套件或在网页写入节点信任。
 
+**许可证换行导致的旧运行上传失败：** 新组包直接读取组件提交中的许可证原字节。旧运行的两平台套件若都已生成，可以用新版[附件发布脚本](../.github/scripts/publish-github-release.ps1)直接复核原运行制品，不重跑标签绑定的旧脚本。按该运行的上传日志传入原运行编号、原 Release ID、标签及标签对象、主仓和两组件提交，先用 `-VerifyOnly` 只读检查。仅当 Agent 许可证的 CRLF 转为 LF 后逐字节相同才接受，公共附件取 Linux 原件，不改已有套件或签名包；真实内容、其它公共附件或制品摘要不合仍停止。获准上传时使用相同参数去掉 `-VerifyOnly`。这只补 GitHub 附件，Docker 须另外核对原运行状态。
+
 ## 构建和发布 Docker 镜像
 
 - **稳定标签发行和在 `main` 手动运行并启用 `publish_docker`** 都会联动构建、推送 `xiaozhu674/gameservermanager:latest`、`:panel-latest`（`linux/amd64`）。镜像始终使用该次 Actions 自己构建的 Linux 套件，不读取雨云。

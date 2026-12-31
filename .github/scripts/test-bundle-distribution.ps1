@@ -51,6 +51,20 @@ try {
         if ($sourceText -notmatch 'GSM-agent/tree/[0-9a-f]{40}' -or $sourceText -notmatch 'GSM-panel/tree/[0-9a-f]{40}') {
             throw 'SOURCE.txt 未记录 Agent 与 Panel 的构建提交。'
         }
+        foreach ($component in 'GSM-agent', 'GSM-panel') {
+            $repo = Join-Path $PSScriptRoot "../../$component"
+            $licenseName = "LICENSE-$component.txt"
+            $licensePath = Join-Path $root $licenseName
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry($licenseName), $licensePath)
+            $blob = git -C $repo rev-parse HEAD:LICENSE
+            if ((git -C $repo hash-object --no-filters -- $licensePath) -cne $blob) {
+                throw "$licenseName 未保留组件提交中的许可证原字节。"
+            }
+            if ($component -ceq 'GSM-agent' -and
+                (git -C $repo hash-object --no-filters -- (Join-Path $output "plugins/$licenseName")) -cne $blob) {
+                throw '独立插件目录中的许可证不是组件提交的原字节。'
+            }
+        }
         $stream = $entry.Open()
         try {
             $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)).ToLowerInvariant()

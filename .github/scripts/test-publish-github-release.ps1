@@ -411,6 +411,25 @@ try {
     Assert-Equal ([string](Get-State).release.prerelease) 'False' '历史补发稳定标签应转正'
     '场景 9 通过：历史补发沿用原 run 制品。'
 
+    $windowsLicense = Join-Path $artifactRoot 'windows-x86_64/plugins/LICENSE-GSM-agent.txt'
+    $linuxLicense = Join-Path $artifactRoot 'linux-x86_64/plugins/LICENSE-GSM-agent.txt'
+    [IO.File]::WriteAllText($windowsLicense, "fixture license`r`n")
+    $tagObject = Write-State -Tag 'v4.0.0' -ReleaseId '504833040'
+    Clear-Logs
+    $null = Invoke-Publish -Tag 'v4.0.0' -ReleaseId '504833040' -TagObject $tagObject -UploadBase $uploadBase
+    $license = (Get-State).release.assets | Where-Object name -CEQ 'LICENSE-GSM-agent.txt'
+    Assert-Equal $license.digest "sha256:$(Get-Sha256 $linuxLicense)" '仅换行不同时应上传 Linux 许可证原件'
+    Assert-Equal ([string](Get-State).release.prerelease) 'False' '许可证仅换行不同时仍应正常核验并转正'
+
+    foreach ($different in "different license`r`n", "fixture`0 license`r`n") {
+        [IO.File]::WriteAllText($windowsLicense, $different)
+        $tagObject = Write-State -Tag 'v4.0.0' -ReleaseId '504833040'
+        Clear-Logs
+        Assert-Fails { Invoke-Publish -Tag 'v4.0.0' -ReleaseId '504833040' -TagObject $tagObject -UploadBase $uploadBase } '不只是换行差异'
+        Assert-NoReleaseWrites
+    }
+    '场景 10 通过：许可证仅换行差异放行，真实内容不同仍拒绝。'
+
     '发布脚本本地夹具全部通过。'
 } finally {
     if ($null -ne $serverJob) {
