@@ -38,18 +38,37 @@ stable='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
     if (expected_profile='' scenario=missing; release_preflight); then exit 1; fi
 )
 (
-    tag=v4.0.0
-    online() {
-        [[ ${*: -1} == https://api.github.com/repos/GSManagerXZ/GameServerManager/releases/tags/v4.0.0 ]] || return 1
-        jq -n --argjson draft "$draft" --argjson prerelease "$prerelease" --arg tag "$api_tag" \
-            --arg body "${text[notes_changes]}"$'\r\n'"${text[notes_update]}" \
-            '{tag_name:$tag,draft:$draft,prerelease:$prerelease,published_at:"2026-01-01T00:00:00Z",body:$body}'
+    project=$t/source here=$t tag=v4.0.0 action=submit
+    mkdir -p "$project"/{cache,GSM-agent,GSM-panel,main}
+    for repo in "$project"/{GSM-agent,GSM-panel,main}; do
+        ( cd "$repo"
+          git init -q
+          git symbolic-ref HEAD refs/heads/main
+          git -c user.name=fixture -c user.email=fixture@example.test -c commit.gpgSign=false commit -qm initial --allow-empty )
+    done
+    a=$(cd "$project/GSM-agent" && git rev-parse HEAD); p=$(cd "$project/GSM-panel" && git rev-parse HEAD)
+    ( cd "$project/main"
+      git update-index --add --cacheinfo 160000 "$a" GSM-agent
+      git update-index --add --cacheinfo 160000 "$p" GSM-panel
+      git -c user.name=fixture -c user.email=fixture@example.test -c commit.gpgSign=false commit -qm components
+      git -c tag.gpgSign=false tag "$tag" )
+    release_git() {
+        local verb=$1 arg; shift
+        local -a args=()
+        for arg in "$@"; do
+            case $arg in
+                https://github.com/GSManagerXZ/GameServerManager.git) args+=("$project/main");;
+                https://github.com/GSManagerXZ/GSM-agent.git) args+=("$project/GSM-agent");;
+                https://github.com/GSManagerXZ/GSM-panel.git) args+=("$project/GSM-panel");;
+                *) args+=("$arg");;
+            esac
+        done
+        git "$verb" "${args[@]}"
     }
-    draft=false prerelease=true api_tag=$tag
-    [[ $(release_body) == "${text[notes_changes]}"$'\n'"${text[notes_update]}" ]]
-    if draft=true release_body || prerelease=false release_body || api_tag=v4.0.1 release_body; then exit 1; fi
+    release_source
+    [[ $tag_oid == "$main" && $agent == "$a" && $panel == "$p" ]]
 )
-printf 'Release login credential and lightweight notes fixtures passed.\n'
+printf 'Release login credential and independent tag source fixtures passed.\n'
 
 read_receipt() { number=42; cluster_args=(-M kunshan); }
 slurm() {
@@ -76,7 +95,7 @@ upload_batch() {
     cd "$job"
     printf '%s\nfull\nboth\nlatest\n%040d\n%040d\n' "$project" 2 3 > request
     printf '%s\n%040d\n%040d\n' v4.0.0 1 4 > release.ref
-    printf '%s\n' "${text[notes_changes]}" "${text[notes_update]}" > release-notes.md
+    printf '%s\n' 'Release: <https://github.com/GSManagerXZ/GameServerManager/releases/tag/v4.0.0>' > release-notes.md
     sha256sum request release.ref release-notes.md > source.sha256
     sha256sum source.sha256 > inputs.sha256
     sha256sum inputs.sha256 > approved.sha256

@@ -53,7 +53,7 @@ jobs:
         shell: bash
         run: |
           bash .github/scripts/test-inspect-release-ref.sh
-          pwsh ./.github/scripts/test-receive-release-assets.ps1
+          pwsh ./.github/scripts/test-publish-github-release.ps1
 
       - name: 读取本次构建锁定的组件提交
         id: components
@@ -72,7 +72,9 @@ jobs:
   package:
     name: 打包 ${{ matrix.platform }} x86_64
     needs: inspect
-    if: github.event_name == 'workflow_dispatch' && inputs.release_from_run == '' && inputs.docker_from_run == ''
+    if: >-
+      ${{ (github.event_name == 'release' && github.event.release.draft == false && github.event.release.prerelease == true) ||
+          (github.event_name == 'workflow_dispatch' && inputs.release_from_run == '' && inputs.docker_from_run == '') }}
     runs-on: ${{ matrix.runner }}
     environment: release-signing
     strategy:
@@ -228,19 +230,18 @@ jobs:
           compression-level: 0
 
   publish-release:
-    name: 按标签拉取 RainS3 制品并发布原 Release
-    needs: inspect
+    name: 上传本次 CI 制品到原 Release
+    needs: [inspect, package]
     if: github.event_name == 'release' && github.event.release.draft == false && github.event.release.prerelease == true
     runs-on: ubuntu-22.04
-    # HPC 可能排队、备料、计算 30 分钟后才回读上传；默认最多轮询 3 小时。
-    timeout-minutes: 240
     concurrency:
       group: gsmanager4-production-publish
       cancel-in-progress: false
     permissions:
+      actions: read
       contents: write
     steps:
-      - name: 检出本批发布脚本
+      - name: 检出本批提交的发布脚本
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.inspect.outputs.commit }}
@@ -255,7 +256,19 @@ jobs:
           token: ${{ secrets.GSM_SUBMODULE_READ_TOKEN || github.token }}
           persist-credentials: false
 
-      - name: 拉取并校验同批 RainS3 制品，上传原 Release
+      - name: 下载本批 Windows 套件
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: windows-x86_64
+          path: release-assets/windows-x86_64
+
+      - name: 下载本批 Linux 套件
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: linux-x86_64
+          path: release-assets/linux-x86_64
+
+      - name: 校验并上传原 Release 附件
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -265,10 +278,10 @@ jobs:
           RELEASE_SHA: ${{ needs.inspect.outputs.commit }}
           AGENT_SHA: ${{ needs.inspect.outputs.agent }}
           PANEL_SHA: ${{ needs.inspect.outputs.panel }}
-          GSM_RELEASE_PUBLIC_BASE: https://public-files.cn-nb1.rains3.com/%E5%BC%80%E6%BA%90%E9%A1%B9%E7%9B%AE/GSManager4
         run: |
-          ./.github/scripts/receive-release-assets.ps1 `
+          ./.github/scripts/publish-github-release.ps1 `
             -Repository $env:GITHUB_REPOSITORY `
+            -RunId $env:GITHUB_RUN_ID `
             -ReleaseId $env:RELEASE_ID `
             -Tag $env:RELEASE_TAG `
             -TagObject $env:TAG_OID `
@@ -276,25 +289,14 @@ jobs:
             -Agent $env:AGENT_SHA `
             -Panel $env:PANEL_SHA `
             -PluginManifest ./GSM-agent/plugins/build-manifest.json `
-            -OutputDirectory ./release-assets `
-            -DockerInputDirectory ./docker-input `
-            -PublicBase $env:GSM_RELEASE_PUBLIC_BASE
-
-      - name: 保存同批 Linux 套件供 Docker 构建
-        if: needs.inspect.outputs.stable == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: release-linux-x86_64
-          path: docker-input/
-          if-no-files-found: error
-          compression-level: 0
+            -ArtifactsDirectory ./release-assets
 
   docker-build:
     name: 构建 Docker 镜像
-    needs: [inspect, package, publish-release]
+    needs: [inspect, package]
     if: >-
       ${{ !cancelled() && (
-        (github.event_name == 'release' && needs.inspect.outputs.stable == 'true' && needs.publish-release.result == 'success') ||
+        (github.event_name == 'release' && needs.inspect.outputs.stable == 'true' && needs.package.result == 'success') ||
         (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_docker && needs.package.result == 'success')
       ) }}
     runs-on: ubuntu-22.04
@@ -314,7 +316,7 @@ jobs:
       - name: 下载同批已复核 Linux 套件
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: ${{ github.event_name == 'release' && 'release-linux-x86_64' || 'linux-x86_64' }}
+          name: linux-x86_64
           path: docker-input
 
       - name: 独立复核 Docker 输入套件
@@ -512,5 +514,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_RUN_ID: ${{ inputs.release_from_run || github.run_id }}
-          EXPECTED_TAG_OID: ${{ needs.inspect.outputs.tag_oid }}
-        run: ./.github/scripts/publish-github-release.ps1 -Repository $env:GITHUB_REPOSITORY -RunId $env:SOURCE_RUN_ID -ExpectedTagOid $env:EXPECTED_TAG_OID
+        run: >-
+          ./.github/scripts/publish-github-release.ps1
+          -Repository $env:GITHUB_REPOSITORY
+          -RunId $env:SOURCE_RUN_ID
+          -Backfill

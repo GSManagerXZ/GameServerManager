@@ -23,6 +23,7 @@ oid=$(git rev-parse --verify "refs/tags/$tag^{object}") || fail '找不到发行
 tag_commit=$(git rev-parse --verify "refs/tags/$tag^{commit}") || fail '发行标签没有指向提交。'
 [[ $tag_commit == "$commit" ]] || fail '当前检出提交与发布标签指向不同；请核对标签。'
 git merge-base --is-ancestor "$commit" refs/remotes/origin/main || fail '标签必须指向已经推送到 main 的提交。'
+[[ $commit == "${GITHUB_SHA:?}" ]] || fail '当前检出提交与触发 Release 的提交不同；标签可能在排队期间移动。'
 
 if [[ $tag =~ ^v$n\.$n\.$n$ ]]; then stable=true; else stable=false; fi
 printf 'commit=%s\ntag_oid=%s\ntag=%s\nrelease_id=%s\nstable=%s\n' \

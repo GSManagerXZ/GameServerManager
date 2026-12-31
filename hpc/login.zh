@@ -14,8 +14,6 @@ resources 昆山 kshctest · 1 节点 · 16 核 · 32 GiB · 30 分钟 · glibc 
 fetch 正在通过登录节点代理拉取 GitHub 两仓 main 并核对版本…
 fetch_failed 组件源码预检失败。请核对上方的仓库、代理和 Git 错误；未创建保留作业，可以修复后重试。
 release_fetch 正在经登录代理核对公开主仓的标签和两仓锁定提交…
-notes_changes ## 本次更新
-notes_update ## 如何更新
 release_config 发行预检失败。请核对上方的工具、凭据、源码或标签错误；不要用旧包继续。
 release_wait 已解除保留；登录端将等待该 Slurm 作业成功，再自动上传同批制品。断线后按上方命令接回原任务。
 release_job_failed Slurm 未确认该作业成功；不会上传。请按原作业号检查终态、退出码和构建日志。

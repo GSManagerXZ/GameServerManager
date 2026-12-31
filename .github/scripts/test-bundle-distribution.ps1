@@ -44,6 +44,13 @@ try {
             -not $entry -or $entry.Length -ne $entry.CompressedLength) {
             throw '外层套件须保留签名内包、摘要和固定子目录的未压缩文件组合；不附带其它独立插件包。'
         }
+        $sourceEntry = $zip.GetEntry('SOURCE.txt')
+        if (-not $sourceEntry) { throw '外层套件缺少 SOURCE.txt。' }
+        $reader = [IO.StreamReader]::new($sourceEntry.Open())
+        try { $sourceText = $reader.ReadToEnd() } finally { $reader.Dispose() }
+        if ($sourceText -notmatch 'GSM-agent/tree/[0-9a-f]{40}' -or $sourceText -notmatch 'GSM-panel/tree/[0-9a-f]{40}') {
+            throw 'SOURCE.txt 未记录 Agent 与 Panel 的构建提交。'
+        }
         $stream = $entry.Open()
         try {
             $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)).ToLowerInvariant()

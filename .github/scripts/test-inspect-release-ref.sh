@@ -10,6 +10,7 @@ export GITHUB_EVENT_NAME=release
 git init -q -b main
 git -c user.name=fixture -c user.email=fixture@example.test commit -qm '锁定发行提交' --allow-empty
 commit=$(git rev-parse HEAD)
+export GITHUB_SHA=$commit
 git update-ref refs/remotes/origin/main "$commit"
 for tag in v4.0.0-rc.1 v4.0.0; do
     git -c user.name=fixture -c user.email=fixture@example.test -c tag.gpgSign=false tag -a -m "$tag" "$tag"
@@ -75,6 +76,17 @@ rejected '只处理已发布且非草稿的预发行 Release' refs/tags/v4.0.0
 event published 0 v4.0.0-rc.1 false true
 rejected 'Release ID' refs/tags/v4.0.0-rc.1
 
+event published 112 v4.0.0 false true
+if GITHUB_SHA=$(printf 'f%.0s' {1..40}) GITHUB_REF=refs/tags/v4.0.0 bash "$script" 2>error.log; then
+    echo '发布预检回归失败：触发 Release 的提交与检出提交不同却被接受。' >&2
+    exit 1
+fi
+grep -Fq '触发 Release 的提交不同' error.log || {
+    echo '发布预检回归失败：错误信息缺少「触发 Release 的提交不同」。' >&2
+    cat error.log >&2
+    exit 1
+}
+
 git -c user.name=fixture -c user.email=fixture@example.test -c tag.gpgSign=false tag -a -m '非法标签' v4.0.0-test
 event published 104 v4.0.0-test false true
 rejected '标签只能使用' refs/tags/v4.0.0-test
@@ -90,6 +102,7 @@ event published 110 v4.0.6 false true
 rejected '发行标签没有指向提交' refs/tags/v4.0.6
 
 git -c user.name=fixture -c user.email=fixture@example.test commit -qm '未进入主分支' --allow-empty
+export GITHUB_SHA=$(git rev-parse HEAD)
 git -c user.name=fixture -c user.email=fixture@example.test -c tag.gpgSign=false tag -a -m 'v4.0.3' v4.0.3
 event published 106 v4.0.3 false true
 rejected '已经推送到 main' refs/tags/v4.0.3

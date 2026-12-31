@@ -156,7 +156,7 @@ printf 'source=%ss\n' "$SECONDS"
 source_files=(request selection build.inputs hpc/* agent.tar panel.tar)
 if [[ $tag && $action == submit ]]; then
     printf '%s\n' "$tag" "$main" "$tag_oid" > release.ref
-    printf '%s\n' "$release_notes" > release-notes.md
+    printf 'Release: <%s/releases/tag/%s>\n' "${GSM_RELEASE_GIT_URL%.git}" "$tag" > release-notes.md
     source_files+=(release.ref release-notes.md)
 fi
 name=gsm-${job##*.}

@@ -15,6 +15,7 @@ $suiteName = "gsmanager-$suffix.zip"
 $checksumName = "SHA256SUMS-$suffix.txt"
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $agent = git -C (Join-Path $root 'GSM-agent') rev-parse HEAD
+$panel = git -C (Join-Path $root 'GSM-panel') rev-parse HEAD
 $build = @(Get-ChildItem -LiteralPath (Join-Path $BuildRoot 'releases') -Directory -Filter 'release-*')
 if ($build.Count -ne 1 -or (Test-Path -LiteralPath $OutputDirectory)) {
     throw '生成分发套件失败：需要唯一的本批构建和未使用的输出目录。'
@@ -74,7 +75,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $root 'GSM-agent/LICENSE') -Destination (Join-Path $temp $agentLicense)
     Copy-Item -LiteralPath (Join-Path $root 'GSM-panel/LICENSE') -Destination (Join-Path $temp $panelLicense)
     $source = 'SOURCE.txt'
-    $sourceText = "Agent 与随附插件及安装入口的构建提交（需有仓库读取权限）：`nhttps://github.com/GSManagerXZ/GSM-agent/tree/$agent`n发行包不附源码归档。`n"
+    $sourceText = "Agent、Panel 与随附插件及安装入口的构建提交（需有仓库读取权限）：`nhttps://github.com/GSManagerXZ/GSM-agent/tree/$agent`nhttps://github.com/GSManagerXZ/GSM-panel/tree/$panel`n发行包不附源码归档。`n"
     [IO.File]::WriteAllText((Join-Path $temp $source), $sourceText)
     Copy-Item -LiteralPath (Join-Path $temp $agentLicense), (Join-Path $temp $source) -Destination $pluginDir
 
