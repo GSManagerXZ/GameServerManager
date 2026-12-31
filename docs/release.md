@@ -83,6 +83,7 @@ cd "$HOME/Code/GSManager4/hpc"
 
 - **稳定标签发行和在 `main` 手动运行并启用 `publish_docker`** 都会联动构建、推送 `xiaozhu674/gameservermanager:latest`、`:panel-latest`（`linux/amd64`）。镜像始终使用该次 Actions 自己构建的 Linux 套件，不读取雨云。
 - **新镜像仓首次发布前**，先确认现有 `latest` 的用途和使用者。旧镜像缺少可核验的 OCI 来源或提交时，滚动发布会停止，不会覆盖旧标签。此时手动构建请取消 `publish_docker`。仅更改推送地址不会迁移已有镜像；两种新镜像都发布并核验后，再通过 `GSM_IMAGE` 切换 Compose 的拉取地址。
+- **正式版 Docker 推送失败**且 Release 已转正、同次 Docker 构建成功、镜像归档仍在时，在「打包 GSManager 4」的 `main` 手动入口填原发行运行的 `docker_from_run`。这会核对原标签仍指向原提交，加载原归档并执行正常防回退检查，只使用手动发布环境推送两个 Docker 标签，不重新打包，也不更新 Release 或雨云。
 - **手动仅验证镜像**用「构建 Docker 镜像制品」工作流，在 `main` 填入同提交、已成功的「打包 GSManager 4」运行 ID。它复用已有 Linux 制品，不触发 Windows 构建、不重新签名、不推送标签或发布 GitHub Release。用构建产出的 `docker-images` 制品核对归档和两镜像 ID。
 - **本机仅构建**：在 Linux 配置项目原有发行公钥 `GSM_RELEASE_PUBLIC_KEY_HEX`，运行 `bash docker/build.sh <gsmanager-linux-x86_64.zip>`；不需要私钥。可用 `GSM_STEAM_BASE` 指定实际同源 Steam 基础镜像的完整引用；省略仓库时交给 Docker 自己解析。`bash docker/smoke.sh` 用无网络、无端口映射的独立容器检查两个镜像正式入口的启动、健康和停机。
 - 正式推送前核对远程标签未变和线上镜像提交来源，防止旧运行覆盖新镜像。OCI 仓库不能原子地更新两个标签；若部分成功，先按同批元数据核对现有标签，再按批准的原运行修复，不用不同镜像代替同批制品。用户启动、镜像更新与文件卷说明见 [Docker 部署](../GSM-Docs/docs-deploy/install/docker.mdx)。

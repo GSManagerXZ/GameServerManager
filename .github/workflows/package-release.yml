@@ -14,7 +14,7 @@ on:
         type: string
         required: false
       docker_from_run:
-        description: 只推送已有 Docker 镜像，填成功的「构建 Docker 镜像制品」Actions 运行 ID
+        description: 只推送已有 Docker 镜像，填成功的手动构建或已转正稳定版的原 Actions 运行 ID
         type: string
         required: false
 
@@ -445,10 +445,12 @@ jobs:
         run: bash .github/scripts/check-docker-images.sh
 
       - name: 核对远程标签引用未变
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' || steps.source.outputs.tag != ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          GSM_RELEASE_TAG: ${{ steps.source.outputs.tag || env.GSM_RELEASE_TAG }}
+          GSM_RELEASE_TAG_OID: ${{ steps.source.outputs.tag_oid || env.GSM_RELEASE_TAG_OID }}
         run: |
           set -euo pipefail
           current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GSM_RELEASE_TAG" \
