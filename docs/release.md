@@ -73,6 +73,8 @@ cd "$HOME/Code/GSManager4/hpc"
 6. 发布失败先分别查看原 Slurm 作业、Actions 运行和各自的线上对象。HPC 已编译成功但上传中断时，按原绝对作业目录执行 `--resume-release`；Actions 已出包但附件上传失败时，优先复用本批构建制品。不要移动标签、覆盖同标签的不同字节，或让旧版覆盖新版。RainS3 多个对象不能原子切换；下载摘要与索引不符时不要安装。
 7. **只推送已有 Docker 镜像：** 先从 `main` 运行「构建 Docker 镜像制品」，输入与该提交相同且已成功的 Linux 打包运行 ID。构建及冒烟检查通过后，在「打包 GSManager 4」中选 `main`，只填 `docker_from_run` 为 Docker **构建**的运行 ID（URL `/actions/runs/` 后面的数字，不是 `#` 后的序号）。例如 `gh workflow run package-release.yml --ref main -f docker_from_run=<Docker构建运行ID>`。这只复用现成镜像归档，重新核对摘要、提交和线上新旧顺序后推送 `latest`、`panel-latest`；不重编、不创建 Git 标签或 GitHub Release。两个标签依次推送，失败时须先核对线上实际结果。
 
+**检出报子模块缺少 URL：** `fnos/` 和 `official_website/` 是独立仓，不加入主仓。主仓提交里的子模块路径必须在 [`.gitmodules`](../.gitmodules) 中有对应 URL；在仓库索引修正后，需要从包含修复的提交发起发行，重跑旧运行仍会检出旧提交。
+
 **签名与封套：** 外层 ZIP 不是签名主体；签名内包按 ZIP Store 保留原字节。Linux 外层另在 `web-upgrade/file-components-linux-x86_64.tar.gz` 中保留同批签名 `file.manager` 独立包的原件（包含执行器），不另发附件。签名后从组合原件取得 SHA-256，只重建使用该摘要及发行公钥的 Linux 安装入口，不把私钥带入重编；脚本重新核对入口和套件摘要。旧套件没有此组合仍兼容补发；不能把其他批次组合放入当前套件或在网页写入节点信任。
 
 **许可证换行导致的旧运行上传失败：** 新组包直接读取组件提交中的许可证原字节。旧运行的两平台套件若都已生成，可以用新版[附件发布脚本](../.github/scripts/publish-github-release.ps1)直接复核原运行制品，不重跑标签绑定的旧脚本。按该运行的上传日志传入原运行编号、原 Release ID、标签及标签对象、主仓和两组件提交，先用 `-VerifyOnly` 只读检查。仅当 Agent 许可证的 CRLF 转为 LF 后逐字节相同才接受，公共附件取 Linux 原件，不改已有套件或签名包；真实内容、其它公共附件或制品摘要不合仍停止。获准上传时使用相同参数去掉 `-VerifyOnly`。这只补 GitHub 附件，Docker 须另外核对原运行状态。
