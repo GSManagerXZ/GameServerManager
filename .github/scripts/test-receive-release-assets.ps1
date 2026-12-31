@@ -61,7 +61,8 @@ function New-Fixture {
         [string] $ReleaseBody = '',
         [string] $PublishedTag = '',
         [string] $NotesText = '',
-        [string] $SourceText = ''
+        [string] $SourceText = '',
+        [switch] $Lightweight
     )
     if (-not $ReleaseBody) { $ReleaseBody = $TagMessage }
     if (-not $PublishedTag) { $PublishedTag = $Tag }
@@ -119,8 +120,13 @@ function New-Fixture {
         refs = @{}
         tags = @{}
     }
-    $state.refs[$Tag] = [ordered]@{ ref = "refs/tags/$Tag"; object = [ordered]@{ type = 'tag'; sha = $TagObject } }
-    $state.tags[$TagObject] = [ordered]@{ tag = $Tag; object = [ordered]@{ type = 'commit'; sha = $script:Commit }; message = $TagMessage }
+    if ($Lightweight) {
+        if ($TagObject -cne $script:Commit) { throw '夹具错误：轻量标签对象必须等于锁定提交。' }
+        $state.refs[$Tag] = [ordered]@{ ref = "refs/tags/$Tag"; object = [ordered]@{ type = 'commit'; sha = $script:Commit } }
+    } else {
+        $state.refs[$Tag] = [ordered]@{ ref = "refs/tags/$Tag"; object = [ordered]@{ type = 'tag'; sha = $TagObject } }
+        $state.tags[$TagObject] = [ordered]@{ tag = $Tag; object = [ordered]@{ type = 'commit'; sha = $script:Commit }; message = $TagMessage }
+    }
     Write-Json $statePath $state
     return @{ Index = $index; Platforms = $platforms }
 }
@@ -666,6 +672,85 @@ try {
     Assert-Fails { Invoke-Receive -Tag $stableTag -TagObject $script:TagObject -ReleaseId '1018' -Base $base -OutputDir $paths.Output -DockerDir $paths.Docker -PollAttempts 1 -PollMinutes 0 -IndexTimeoutSeconds 1 } '超时'
     Assert-NoReleaseWrites
     '场景 19 通过：索引请求超时受限且按上限失败。'
+
+    # 场景 20：轻量标签指向提交，正文只按 LF 与首尾空白归一后核对，按原 Release 上传并转正。
+    Reset-Scenario
+    $lightweightBody = "## 本次更新`n`n- 轻量标签更新。`n`n## 如何更新`n`n- 下载完整套件。`n"
+    $lightweightReleaseBody = "`r`n" + $lightweightBody.Replace("`n", "`r`n") + "`r`n"
+    $info = New-Fixture -Tag $stableTag -Base $base -TagObject $script:Commit -ReleaseId '1019' `
+        -TagMessage "## 本次更新`n`n- 不应使用的标签说明。`n`n## 如何更新`n`n- 无。`n" `
+        -ReleaseBody $lightweightReleaseBody -NotesText $lightweightBody -Lightweight
+    $paths = New-RunPaths
+    $null = Invoke-Receive -Tag $stableTag -TagObject $script:Commit -ReleaseId '1019' -Base $base -OutputDir $paths.Output -DockerDir $paths.Docker
+    $stateAfter = Get-State
+    if ($stateAfter.release.prerelease -ne $false) { throw '轻量标签稳定版未转正。' }
+    Assert-Equal ([string]$stateAfter.release.body) $lightweightReleaseBody '轻量标签原 Release 正文被修改'
+    if ((Get-UploadEntries).Count -ne (Get-ExpectedNames $info.Index).Count) { throw '轻量标签应上传全部附件。' }
+    if (@((Get-GhCalls) | Where-Object { ($_.args -join ' ') -cmatch '/git/tags/' }).Count -ne 0) { throw '轻量标签不应查询附注标签对象。' }
+    '场景 20 通过：轻量标签按原 Release 正文核对说明并上传附件、转正。'
+
+    # 场景 21：轻量标签引用不是提交。
+    Reset-Scenario
+    $info = New-Fixture -Tag $stableTag -Base $base -TagObject $script:Commit -ReleaseId '1020' -TagMessage $body -Lightweight
+    $state = Get-State
+    $state.refs[$stableTag].object.type = 'tree'
+    $state.refs[$stableTag].object.sha = $script:Commit
+    Write-Json $statePath $state
+    $paths = New-RunPaths
+    Assert-Fails { Invoke-Receive -Tag $stableTag -TagObject $script:Commit -ReleaseId '1020' -Base $base -OutputDir $paths.Output -DockerDir $paths.Docker } '引用类型无法识别'
+    Assert-NoReleaseWrites
+    '场景 21 通过：非提交标签引用被拒绝。'
+
+    # 场景 22：轻量标签的 RainS3 说明与原 Release 正文不一致。
+    Reset-Scenario
+    $info = New-Fixture -Tag $stableTag -Base $base -TagObject $script:Commit -ReleaseId '1021' -TagMessage $body -Lightweight `
+        -ReleaseBody $body -NotesText "## 本次更新`n`n- 不同说明。`n`n## 如何更新`n`n- 不同步骤。`n"
+    $paths = New-RunPaths
+    Assert-Fails { Invoke-Receive -Tag $stableTag -TagObject $script:Commit -ReleaseId '1021' -Base $base -OutputDir $paths.Output -DockerDir $paths.Docker } 'RELEASE-NOTES.md 与原 Release 正文不一致'
+    Assert-NoReleaseWrites
+    '场景 22 通过：轻量标签说明与正文不一致被拒绝。'
+
+    # 场景 23：轻量标签正文的签名块是正文内容，不能像附注标签一样被剥离。
+    Reset-Scenario
+    $signedBody = $body + "`n-----BEGIN PGP SIGNATURE-----`n`nZmFrZQ==`n-----END PGP SIGNATURE-----`n"
+    $info = New-Fixture -Tag $stableTag -Base $base -TagObject $script:Commit -ReleaseId '1022' -TagMessage $body -Lightweight `
+        -ReleaseBody $signedBody -NotesText $body
+    $paths = New-RunPaths
+    Assert-Fails { Invoke-Receive -Tag $stableTag -TagObject $script:Commit -ReleaseId '1022' -Base $base -OutputDir $paths.Output -DockerDir $paths.Docker } 'RELEASE-NOTES.md 与原 Release 正文不一致'
+    Assert-NoReleaseWrites
+    '场景 23 通过：轻量标签正文的签名块不被剥离。'
+
+    # 场景 24：轻量标签 Release 正文仍须包含必填小节。
+    Reset-Scenario
+    $badLightBody = "## 本次更新`n`n- 轻量标签更新。`n"
+    $info = New-Fixture -Tag $stableTag -Base $base -TagObject $script:Commit -ReleaseId '1023' -TagMessage $body -Lightweight `
+        -ReleaseBody $badLightBody -NotesText $badLightBody
+    $paths = New-RunPaths
+    Assert-Fails { Invoke-Receive -Tag $stableTag -TagObject $script:Commit -ReleaseId '1023' -Base $base -OutputDir $paths.Output -DockerDir $paths.Docker } '缺少「本次更新」或「如何更新」'
+    Assert-NoReleaseWrites
+    '场景 24 通过：轻量标签正文缺少必填小节被拒绝。'
+
+    # 场景 25：远端轻量标签引用与预检锁定的提交不一致。
+    Reset-Scenario
+    $info = New-Fixture -Tag $stableTag -Base $base -TagObject $script:Commit -ReleaseId '1024' -TagMessage $body -Lightweight
+    $state = Get-State
+    $state.refs[$stableTag].object.sha = '6' * 40
+    Write-Json $statePath $state
+    $paths = New-RunPaths
+    Assert-Fails { Invoke-Receive -Tag $stableTag -TagObject $script:Commit -ReleaseId '1024' -Base $base -OutputDir $paths.Output -DockerDir $paths.Docker } '轻量标签与预检锁定的标签对象不一致'
+    Assert-NoReleaseWrites
+    '场景 25 通过：轻量标签引用提交与预检不一致被拒绝。'
+
+    # 场景 26：附注标签仍剥离签名块后与 RainS3 说明比较。
+    Reset-Scenario
+    $signedTagMessage = $body + "`n-----BEGIN PGP SIGNATURE-----`n`nZmFrZQ==`n-----END PGP SIGNATURE-----`n"
+    $info = New-Fixture -Tag $stableTag -Base $base -TagObject $script:TagObject -ReleaseId '1025' `
+        -TagMessage $signedTagMessage -ReleaseBody $body -NotesText $body
+    $paths = New-RunPaths
+    $null = Invoke-Receive -Tag $stableTag -TagObject $script:TagObject -ReleaseId '1025' -Base $base -OutputDir $paths.Output -DockerDir $paths.Docker
+    if ((Get-State).release.prerelease -ne $false) { throw '附注标签签名块归一后应成功并转正。' }
+    if ((Get-UploadEntries).Count -ne (Get-ExpectedNames $info.Index).Count) { throw '附注标签签名块归一后应上传全部附件。' }
+    '场景 26 通过：附注标签签名块仍按原规则剥离。'
 
     '接收脚本回归通过。'
 } finally {

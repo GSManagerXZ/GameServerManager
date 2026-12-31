@@ -19,7 +19,7 @@ release_id=$(jq -er '.release.id | select(type == "number" and . > 0 and floor =
 n='(0|[1-9][0-9]*)'
 [[ $tag =~ ^v$n\.$n\.$n(-rc\.[1-9][0-9]*)?$ ]] || fail '标签只能使用 v主.次.修订 或 v主.次.修订-rc.序号。'
 
-oid=$(git rev-parse --verify "refs/tags/$tag^{tag}") || fail '请创建包含已审核发行说明的附注标签。'
+oid=$(git rev-parse --verify "refs/tags/$tag^{object}") || fail '找不到发行标签；请创建标签后重试。'
 tag_commit=$(git rev-parse --verify "refs/tags/$tag^{commit}") || fail '发行标签没有指向提交。'
 [[ $tag_commit == "$commit" ]] || fail '当前检出提交与发布标签指向不同；请核对标签。'
 git merge-base --is-ancestor "$commit" refs/remotes/origin/main || fail '标签必须指向已经推送到 main 的提交。'

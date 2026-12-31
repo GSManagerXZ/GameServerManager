@@ -12,6 +12,45 @@ msg() { printf '%s\n' "${text[$1]}"; }
 fail() { msg "$1" >&2; exit 2; }
 stable='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
 . "$here/release-login.sh"
+(
+    unset AWS_PROFILE AWS_DEFAULT_PROFILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+    sacct() { return 0; }; squeue() { return 0; }
+    aws() {
+        case $* in
+            's3api put-object --generate-cli-skeleton input') printf '{"IfMatch":"","IfNoneMatch":""}\n';;
+            'configure get aws_access_key_id --profile gsmanager-rains3') [[ $scenario == auto ]];;
+            'configure get aws_access_key_id'|'configure get aws_secret_access_key')
+                [[ ${AWS_PROFILE:-${AWS_DEFAULT_PROFILE:-}} == "$expected_profile" && $scenario != missing ]];;
+            *) return 99;;
+        esac
+    }
+    expected_profile=gsmanager-rains3 scenario=auto release_preflight
+    [[ $AWS_PROFILE == gsmanager-rains3 ]]
+    unset AWS_PROFILE
+    export AWS_DEFAULT_PROFILE=custom
+    expected_profile=custom scenario=explicit release_preflight
+    [[ ! ${AWS_PROFILE:-} && $AWS_DEFAULT_PROFILE == custom ]]
+    unset AWS_DEFAULT_PROFILE
+    expected_profile='' scenario=default release_preflight
+    [[ ! ${AWS_PROFILE:-} ]]
+    AWS_ACCESS_KEY_ID=fixture AWS_SECRET_ACCESS_KEY=fixture scenario=missing release_preflight
+    [[ ! ${AWS_PROFILE:-} ]]
+    if (expected_profile='' scenario=missing; release_preflight); then exit 1; fi
+)
+(
+    tag=v4.0.0
+    online() {
+        [[ ${*: -1} == https://api.github.com/repos/GSManagerXZ/GameServerManager/releases/tags/v4.0.0 ]] || return 1
+        jq -n --argjson draft "$draft" --argjson prerelease "$prerelease" --arg tag "$api_tag" \
+            --arg body "${text[notes_changes]}"$'\r\n'"${text[notes_update]}" \
+            '{tag_name:$tag,draft:$draft,prerelease:$prerelease,published_at:"2026-01-01T00:00:00Z",body:$body}'
+    }
+    draft=false prerelease=true api_tag=$tag
+    [[ $(release_body) == "${text[notes_changes]}"$'\n'"${text[notes_update]}" ]]
+    if draft=true release_body || prerelease=false release_body || api_tag=v4.0.1 release_body; then exit 1; fi
+)
+printf 'Release login credential and lightweight notes fixtures passed.\n'
+
 read_receipt() { number=42; cluster_args=(-M kunshan); }
 slurm() {
     if [[ $* == 'timeout 30s squeue -M kunshan -h -j 42 -o %i' && $scenario == queue ]]; then

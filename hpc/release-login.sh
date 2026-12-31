@@ -16,15 +16,27 @@ release_preflight() {
     export AWS_PAGER='' AWS_CLI_AUTO_PROMPT=off AWS_EC2_METADATA_DISABLED=true AWS_DEFAULT_REGION=rainyun
     aws s3api put-object --generate-cli-skeleton input | jq -e 'has("IfMatch") and has("IfNoneMatch")' >/dev/null ||
         release_error 'The login-node AWS CLI must support conditional PUT (IfMatch and IfNoneMatch).'
+    if [[ ! ${AWS_PROFILE:-}${AWS_DEFAULT_PROFILE:-}${AWS_ACCESS_KEY_ID:-}${AWS_SECRET_ACCESS_KEY:-} ]] &&
+        aws configure get aws_access_key_id --profile gsmanager-rains3 >/dev/null 2>&1; then
+        export AWS_PROFILE=gsmanager-rains3
+    fi
     if [[ ! ${AWS_ACCESS_KEY_ID:-} || ! ${AWS_SECRET_ACCESS_KEY:-} ]]; then
         aws configure get aws_access_key_id >/dev/null && aws configure get aws_secret_access_key >/dev/null ||
-            release_error 'Configure the RainS3 profile (AWS_PROFILE) or export both AWS credential variables.'
+            release_error 'RainS3 credentials not found. Run aws configure --profile gsmanager-rains3 or check your AWS overrides, then retry.'
     fi
+}
+
+release_body() {
+    online curl -q --fail --silent --show-error --proto '=https' --connect-timeout 8 --max-time 25 \
+        -H 'Accept: application/vnd.github+json' \
+        "https://api.github.com/repos/GSManagerXZ/GameServerManager/releases/tags/$tag" |
+        jq -er --arg tag "$tag" 'select(.tag_name == $tag and .draft == false and .prerelease == true and .published_at != null)
+            | .body | strings | gsub("\r\n"; "\n")'
 }
 
 release_source() {
     msg release_fetch
-    local cache=$project/cache repo=$project/cache/release-main.git current component folder sha
+    local cache=$project/cache repo=$project/cache/release-main.git current expected component folder sha
     private_dir "$cache" || release_error "Unsafe cache: $cache"
     {
         flock -w 120 9 || release_error 'The release source cache is busy; retry later.'
@@ -35,20 +47,26 @@ release_source() {
             '+refs/heads/main:refs/remotes/github/main' "+refs/tags/$tag:refs/tags/$tag" </dev/null ||
             release_error "Cannot fetch main and $tag from the public main repository."
         tag_oid=$(git rev-parse --verify "refs/tags/$tag^{object}") || release_error 'Cannot read the tag object.'
-        [[ $(git cat-file -t "$tag_oid") == tag ]] || release_error 'An annotated tag is required.'
-        main=$(git rev-parse --verify "refs/tags/$tag^{commit}") || release_error 'Invalid tag commit.'
+        main=$(git rev-parse --verify "$tag_oid^{commit}") || release_error 'The release tag must point to a commit.'
         git merge-base --is-ancestor "$main" refs/remotes/github/main || release_error 'The tag commit is not on main.'
         if [[ $action == submit ]]; then
             git cat-file -e "$main:.github/scripts/receive-release-assets.ps1" ||
                 release_error 'The tag predates the HPC-to-GitHub workflow. Use a new approved tag; never move this tag.'
         fi
         current=$(release_git ls-remote --exit-code "$GSM_RELEASE_GIT_URL" "refs/tags/$tag" "refs/tags/$tag^{}" </dev/null) ||
-            release_error 'Cannot confirm the remote annotated tag.'
-        [[ $current == "$tag_oid"$'\t'"refs/tags/$tag"$'\n'"$main"$'\t'"refs/tags/$tag^{}" ]] ||
-            release_error 'The annotated tag or its target changed during fetch.'
-        release_notes=$(git cat-file tag "$tag_oid" | sed '1,/^$/d; /^-----BEGIN .*SIGNATURE-----$/,$d')
-        ((${#release_notes} < 65536)) && grep -Fxq -- "${text[notes_changes]}" <<< "$release_notes" &&
-            grep -Fxq -- "${text[notes_update]}" <<< "$release_notes" || release_error 'The tag needs reviewed release notes (max 64 KiB).'
+            release_error 'Cannot confirm the remote tag.'
+        expected="$tag_oid"$'\t'"refs/tags/$tag"
+        if [[ $tag_oid != "$main" ]]; then expected+=$'\n'"$main"$'\t'"refs/tags/$tag^{}"; fi
+        [[ $current == "$expected" ]] || release_error 'The tag or its target changed during fetch.'
+        if [[ $tag_oid != "$main" ]]; then
+            release_notes=$(git cat-file tag "$tag_oid" | sed '1,/^$/d; /^-----BEGIN .*SIGNATURE-----$/,$d')
+        elif [[ $action == submit ]]; then
+            release_notes=$(release_body) || release_error 'Cannot read the matching published GitHub Pre-release body; check the Release and retry.'
+        fi
+        if [[ $tag_oid != "$main" || $action == submit ]]; then
+            ((${#release_notes} < 65536)) && grep -Fxq -- "${text[notes_changes]}" <<< "$release_notes" &&
+                grep -Fxq -- "${text[notes_update]}" <<< "$release_notes" || release_error 'Reviewed release notes with both required sections are missing or exceed 64 KiB.'
+        fi
         for component in GSM-agent GSM-panel; do
             sha=$(git ls-tree "$main" -- "$component")
             [[ $sha =~ ^160000\ commit\ ([a-f0-9]{40})$'\t'"$component"$ ]] ||

@@ -22,7 +22,7 @@ root=$(cd -- "$root_arg" && pwd -P) || die '无法解析制品根目录。'
 for var in AWS_DEFAULT_REGION GSM_S3_ENDPOINT GSM_S3_BUCKET GSM_S3_PREFIX GSM_S3_PUBLIC_BASE GSM_RELEASE_GIT_URL TAG_OID; do
     [[ -n ${!var-} ]] || die "缺少环境变量 $var；配置后可重试。"
 done
-[[ $TAG_OID =~ ^[0-9a-f]{40}$ ]] || die 'TAG_OID 必须是预检已锁定的 40 位小写附注标签对象 SHA。'
+[[ $TAG_OID =~ ^[0-9a-f]{40}$ ]] || die 'TAG_OID 必须是预检已锁定的 40 位小写标签引用 SHA。'
 main_url_re='^https://github\.com/GSManagerXZ/(GameServerManager|GSManager4)(\.git)?$'
 [[ $GSM_RELEASE_GIT_URL =~ $main_url_re ]] || die 'GSM_RELEASE_GIT_URL 必须是受信任的主仓 GitHub HTTPS 地址。'
 endpoint_re='https://[A-Za-z0-9.-]+(:[0-9]+)?'
@@ -178,8 +178,8 @@ verify_pinned_tag() {
             *) die '远端 Git 返回了意外的标签引用；停止发布。' ;;
         esac
     done <<< "$output"
-    [[ $tag_sha == "$TAG_OID" ]] || die '远端附注标签的对象 ID 与审阅时锁定的 TAG_OID 不同；停止发布。'
-    [[ $peeled == "$main" ]] || die '远端标签解析出的提交与本次主仓提交不一致。'
+    [[ $tag_sha == "$TAG_OID" ]] || die '远端标签的对象 ID 与审阅时锁定的 TAG_OID 不同；停止发布。'
+    [[ $peeled == "$main" || ( ! $peeled && $tag_sha == "$main" ) ]] || die '远端标签解析出的提交与本次主仓提交不一致。'
 }
 verify_pinned_tag
 

@@ -37,6 +37,7 @@ $script:UploadBase = $UploadBase
 $script:AllowLoopbackHttp = $PublicBase -cmatch '\Ahttp://127\.0\.0\.1:[0-9]{1,5}\z'
 $script:GhCommand = if ($env:GSM_GH_COMMAND) { $env:GSM_GH_COMMAND } else { 'gh' }
 $script:TagMessage = $null
+$script:IsLightweightTag = $false
 $script:IndexTimeout = [TimeSpan]::FromSeconds($IndexTimeoutSeconds)
 $script:DownloadTimeout = [TimeSpan]::FromSeconds($DownloadTimeoutSeconds)
 $script:UploadTimeout = [TimeSpan]::FromMinutes($UploadTimeoutMinutes)
@@ -54,10 +55,12 @@ function Get-NormalizedText([string] $Text) {
     $Text.Replace("`r`n", "`n").TrimEnd("`n")
 }
 
-function Get-NormalizedNotes([string] $Text) {
+function Get-NormalizedNotes([string] $Text, [switch] $KeepSignatureBlock) {
     if ($null -eq $Text) { return '' }
     $normalized = $Text.Replace("`r`n", "`n").Replace("`r", "`n")
-    $normalized = $normalized -creplace '(?ms)^-----BEGIN .*?SIGNATURE-----.*\z', ''
+    if (-not $KeepSignatureBlock) {
+        $normalized = $normalized -creplace '(?ms)^-----BEGIN .*?SIGNATURE-----.*\z', ''
+    }
     return $normalized.Trim()
 }
 
@@ -116,10 +119,31 @@ function Get-CheckedRelease {
 
 function Assert-Tag {
     $ref = Invoke-GhJson @('api', "repos/$Repository/git/ref/tags/$Tag")
-    if ($ref.ref -cne "refs/tags/$Tag" -or $ref.object.type -cne 'tag' -or $ref.object.sha -cne $TagObject) {
-        Fail '远端附注标签与预检锁定的标签对象不一致；停止发布。'
+    if ($ref.ref -cne "refs/tags/$Tag") {
+        Fail '远端标签引用与本次发布标签不一致；停止发布。'
     }
     $object = $ref.object
+    if ($null -eq $object -or $object.sha -cnotmatch '\A[0-9a-f]{40}\z') {
+        Fail '远端标签引用无效；停止发布。'
+    }
+    $script:TagMessage = $null
+    $script:IsLightweightTag = $false
+    if ($object.type -ceq 'commit') {
+        if ($object.sha -cne $TagObject) {
+            Fail '远端轻量标签与预检锁定的标签对象不一致；停止发布。'
+        }
+        if ($object.sha -cne $Commit) {
+            Fail '远端标签解析出的提交与本次发布提交不一致；停止发布。'
+        }
+        $script:IsLightweightTag = $true
+        return
+    }
+    if ($object.type -cne 'tag') {
+        Fail '远端标签引用类型无法识别（仅接受提交或附注标签）；停止发布。'
+    }
+    if ($object.sha -cne $TagObject) {
+        Fail '远端附注标签与预检锁定的标签对象不一致；停止发布。'
+    }
     for ($depth = 0; $depth -lt 8 -and $object.type -ceq 'tag'; $depth++) {
         if ($object.sha -cnotmatch '\A[0-9a-f]{40}\z') { Fail '附注标签引用无效。' }
         $tagObject = Invoke-GhJson @('api', "repos/$Repository/git/tags/$($object.sha)")
@@ -131,7 +155,7 @@ function Assert-Tag {
         }
         $object = $tagObject.object
     }
-    if ($object.type -cne 'commit' -or $object.sha -cne $Commit) {
+    if ($null -eq $object -or $object.type -cne 'commit' -or $object.sha -cne $Commit) {
         Fail '远端标签解析出的提交与本次发布提交不一致；停止发布。'
     }
 }
@@ -316,7 +340,7 @@ $originalBody = [string]$release.body
 $initialPrerelease = $release.prerelease
 $alreadyStable = $isStable -and ($initialPrerelease -eq $false)
 
-# ---------- 2. 核对远端标签与附注对象 ----------
+# ---------- 2. 核对远端标签引用与目标提交 ----------
 Assert-Tag
 
 # ---------- 3. 有界轮询公开 latest 索引直到本标签 ----------
@@ -369,7 +393,7 @@ if ($commits.main -cne $Commit -or $commits.agent -cne $Agent -or $commits.panel
     Fail 'RainS3 最新索引的主仓、Agent 或 Panel 提交与本次预检不一致。'
 }
 if ($commits.tagObject -cne $TagObject) {
-    Fail 'RainS3 最新索引的附注标签对象（commits.tagObject）与本次预检不一致。'
+    Fail 'RainS3 最新索引的标签对象（commits.tagObject）与本次预检不一致。'
 }
 if ($index.agentSourceUrl -cne "https://github.com/GSManagerXZ/GSM-agent/tree/$Agent") {
     Fail 'RainS3 最新索引的 agentSourceUrl 与构建提交不符。'
@@ -485,7 +509,11 @@ try {
     }
     Get-VerifiedObject $notesEntry (Join-Path $work 'RELEASE-NOTES.md')
     $publicNotes = Get-Content -LiteralPath (Join-Path $work 'RELEASE-NOTES.md') -Raw -Encoding utf8
-    if ((Get-NormalizedNotes $publicNotes) -cne (Get-NormalizedNotes $script:TagMessage)) {
+    if ($script:IsLightweightTag) {
+        if ((Get-NormalizedNotes $publicNotes -KeepSignatureBlock) -cne (Get-NormalizedNotes $originalBody -KeepSignatureBlock)) {
+            Fail 'RainS3 的 RELEASE-NOTES.md 与原 Release 正文不一致；停止发布。'
+        }
+    } elseif ((Get-NormalizedNotes $publicNotes) -cne (Get-NormalizedNotes $script:TagMessage)) {
         Fail 'RainS3 的 RELEASE-NOTES.md 与已锁定标签附注的发行说明不一致；停止发布。'
     }
 

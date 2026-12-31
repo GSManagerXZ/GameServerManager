@@ -169,6 +169,11 @@ expect_failure '远端标签解析出的提交与本次主仓提交不一致' ru
 tag_state "$STATE"
 GIT_LIGHTWEIGHT=1 expect_failure '远端标签解析出的提交与本次主仓提交不一致' run "$first"
 [[ ! -e $STATE/events ]]
+lightweight=$tmp/lightweight
+mkdir -p "$lightweight/store"
+printf '%s %s\n' "$MAIN_SHA" "$MAIN_SHA" > "$lightweight/tag"
+STATE=$lightweight GIT_LIGHTWEIGHT=1 TAG_OID=$MAIN_SHA run "$first"
+[[ $(jq -r '.commits.tagObject' "$lightweight/store/latest/release.json") == "$MAIN_SHA" ]]
 GIT_FAIL=1 expect_failure '无法通过只读 Git 查询核对发布标签' run "$first"
 [[ ! -e $STATE/events ]]
 for url in \

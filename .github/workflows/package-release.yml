@@ -442,7 +442,7 @@ jobs:
           GSM_IMAGE_REVISION: ${{ needs.inspect.outputs.commit || steps.source.outputs.commit }}
         run: bash .github/scripts/check-docker-images.sh
 
-      - name: 核对远程附注标签未变
+      - name: 核对远程标签引用未变
         if: github.event_name == 'release'
         shell: bash
         env:
@@ -450,9 +450,9 @@ jobs:
         run: |
           set -euo pipefail
           current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GSM_RELEASE_TAG" \
-            --jq '.object | select(.type == "tag") | .sha')
+            --jq '.object | select(.type == "tag" or .type == "commit") | .sha')
           [[ -n $current && $current == "$GSM_RELEASE_TAG_OID" ]] || {
-            echo '远端附注标签在本批构建后发生变化，停止推送 Docker 滚动标签。' >&2
+            echo '远端标签引用在本批构建后发生变化，停止推送 Docker 滚动标签。' >&2
             exit 1
           }
 
