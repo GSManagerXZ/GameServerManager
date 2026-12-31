@@ -270,12 +270,6 @@ for object in "${paths[@]+"${paths[@]}"}"; do
         die "对象 $object 已进入较新版本 $prior（可能是部分更新）；不允许旧任务 $tag 覆盖。"
     fi
     prior_etags[$object]=$(jq -er '.ETag | select(type == "string" and test("\\A\"[A-Za-z0-9-]+\"\\z"))' "$tmp/head.json") || die "对象 $object 缺少可用于条件写的 ETag。"
-    if [[ $prior == "$tag" ]]; then
-        verify_attachment "$object" "${dispositions[$object]-}"
-        "${aws_cli[@]}" get-object --bucket "$GSM_S3_BUCKET" --key "$prefix/$object" "$tmp/signed" >/dev/null 2> "$tmp/aws.err" || aws_error "核对同标签对象 $object"
-        matches_file "$tmp/signed" "${sizes[$object]}" "${hashes[$object]}" || die "对象 $object 与同标签对象的大小或 SHA-256 不同；禁止覆盖，请保留并核对原批次。"
-        rm -- "$tmp/signed"
-    fi
 done
 
 status=$(download_public "$index") || exit 1
@@ -335,14 +329,13 @@ fi
 
 for object in "${paths[@]+"${paths[@]}"}"; do
     if [[ $object == "$index" ]]; then verify_pinned_tag; fi
-    if [[ ${prior_tags[$object]-} != "$tag" ]]; then
-        write_started=true
-        if [[ $object == "$index" ]]; then index_write_started=true; fi
-        put_object "$object" "${files[$object]}" "${media[$object]}" "${dispositions[$object]-}" "${prior_etags[$object]-}"
-        head_object "$object" || die "新写对象 $object 暂不可从源站读取；请用同批制品重试。"
-        jq -e --arg tag "$tag" '.Metadata["gsm-tag"] == $tag' "$tmp/head.json" >/dev/null || die "对象 $object 未记录本批标签 $tag；请核对源站。"
-        verify_attachment "$object" "${dispositions[$object]-}"
-    fi
+    # 同标签重发也覆盖整批；ETag 仍用于防止覆盖刚被另一进程修改的对象。
+    write_started=true
+    if [[ $object == "$index" ]]; then index_write_started=true; fi
+    put_object "$object" "${files[$object]}" "${media[$object]}" "${dispositions[$object]-}" "${prior_etags[$object]-}"
+    head_object "$object" || die "新写对象 $object 暂不可从源站读取；请用同批制品重试。"
+    jq -e --arg tag "$tag" '.Metadata["gsm-tag"] == $tag' "$tmp/head.json" >/dev/null || die "对象 $object 未记录本批标签 $tag；请核对源站。"
+    verify_attachment "$object" "${dispositions[$object]-}"
     # 最后写索引；此前任一对象公网校验失败都保留上一次的索引。
     verify_public "$object" "${sizes[$object]}" "${hashes[$object]}"
 done

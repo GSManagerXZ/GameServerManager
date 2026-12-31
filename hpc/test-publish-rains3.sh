@@ -50,14 +50,21 @@ aws)
         head-object|get-object)
             if [[ ! -f $object ]]; then printf 'An error occurred (404)\n' >&2; exit 254; fi
             if [[ $action == head-object ]]; then jq -c . "$object.metadata"
-            else cp -- "$object" "$out"; fi
+            else
+                printf 'source-get:%s\n' "$key" >> "$STATE/events"
+                cp -- "$object" "$out"
+            fi
             ;;
         put-object)
             if [[ ${FAIL_PUT-} == "$key" ]]; then printf 'temporary failure\n' >&2; exit 254; fi
-            if [[ ${CONTEST_PUT-} == "$key" && ! -f $object ]]; then
-                # 竞争写在本次 HEAD 之后、条件 PUT 生效前占用同一键。
+            if [[ ${CONTEST_PUT-} == "$key" ]]; then
+                # 竞争写在本次 HEAD 之后、条件 PUT 生效前修改同一键。
                 mkdir -p -- "$(dirname -- "$object")"
                 printf 'concurrent writer\n' > "$object"
+                if [[ -f $object.metadata ]]; then
+                    jq '.ETag="\"0000\""' "$object.metadata" > "$object.metadata.next"
+                    mv -- "$object.metadata.next" "$object.metadata"
+                fi
                 printf 'rival:%s\n' "$key" >> "$STATE/events"
             fi
             if [[ $none == '*' ]]; then
@@ -204,28 +211,24 @@ jq -e --arg tag "$first" --arg agent "$agent" --arg main "$MAIN_SHA" --arg tagOb
 ' "$STATE/store/latest/release.json" >/dev/null
 # 只写 RainS3 对象；不得调用 gh、不得留下 GitHub Release 状态或事件。
 [[ ! -e $STATE/gh-events && ! -e $STATE/$first.github && ! -e $STATE/store/releases ]]
-if grep -Eqv '^(put|get):' "$STATE/events"; then printf '出现非 S3 操作事件。\n' >&2; exit 1; fi
-[[ $(grep -c '^put:fixture/latest/gsmanager-windows-x86_64.zip$' "$STATE/events") == 1 ]]
+if grep -Eqv '^(put|get|source-get):' "$STATE/events"; then printf '出现非 S3 操作事件。\n' >&2; exit 1; fi
+[[ $(grep -c '^put:fixture/latest/gsmanager-windows-x86_64.zip$' "$STATE/events") == 2 ]]
 [[ $(grep '^put:' "$STATE/events" | tail -1) == put:fixture/latest/release.json ]]
 puts_before=$(grep -c '^put:' "$STATE/events")
 run "$first"
-[[ $(grep -c '^put:' "$STATE/events") == "$puts_before" && ! -e $STATE/gh-events ]]
+[[ $(grep -c '^put:' "$STATE/events") == "$((puts_before+10))" && ! -e $STATE/gh-events ]]
 
-# 同标签的不同内容必须拒绝：已有对象和已有索引都不会被覆盖。
-cp -- "$STATE/store/latest/linux-x86_64/plugins/SOURCE.txt" "$tmp/original-source"
+# 同标签直接覆盖，既不下载旧套件核对哈希，也不跳过相同文件。
 printf 'unexpected bytes\n' > "$STATE/store/latest/linux-x86_64/plugins/SOURCE.txt"
+printf '更新说明\n' >> "$tmp/$first/notes.md"
 puts_before=$(grep -c '^put:' "$STATE/events")
-expect_failure '与同标签对象的大小或 SHA-256 不同' run "$first"
-[[ $(grep -c '^put:' "$STATE/events") == "$puts_before" ]]
-cp -- "$tmp/original-source" "$STATE/store/latest/linux-x86_64/plugins/SOURCE.txt"
-cp -- "$STATE/store/latest/release.json" "$tmp/original-index"
-alt_tag_object=7777777777777777777777777777777777777777
-printf '%s %s\n' "$alt_tag_object" "$MAIN_SHA" > "$STATE/tag"
-puts_before=$(grep -c '^put:' "$STATE/events")
-TAG_OID=$alt_tag_object expect_failure '与同标签对象的大小或 SHA-256 不同' run "$first"
-[[ $(grep -c '^put:' "$STATE/events") == "$puts_before" ]]
-cmp "$tmp/original-index" "$STATE/store/latest/release.json"
-tag_state "$STATE"
+run "$first"
+[[ $(grep -c '^put:' "$STATE/events") == "$((puts_before+10))" ]]
+awk '/^source-get:/ && $0 != "source-get:fixture/latest/release.json" { exit 1 }' "$STATE/events"
+cmp "$tmp/$first/linux-x86_64/plugins/SOURCE.txt" "$STATE/store/latest/linux-x86_64/plugins/SOURCE.txt"
+notes_sha=$(sha256sum < "$tmp/$first/notes.md")
+[[ $(jq -r '.releaseNotes.sha256' "$STATE/store/latest/release.json") == "${notes_sha%% *}" ]]
+[[ $(grep '^put:' "$STATE/events" | tail -1) == put:fixture/latest/release.json ]]
 
 # 写入其他对象期间标签移动或改指其他提交，必须在写索引前停止。
 tagmove=$tmp/tagmove
@@ -258,9 +261,10 @@ puts_before=$(grep -c '^put:' "$STATE/events")
 expect_failure '较新版本 v1.2.0-rc.10（可能是部分更新）' run v1.2.0-rc.9
 expect_failure '另一批次 v1.2.0-rc.10 的未完成更新' run v1.2.0
 [[ $(grep -c '^put:' "$STATE/events") == "$puts_before" && ! -e $STATE/gh-events ]]
+windows_puts=$(grep -c '^put:fixture/latest/gsmanager-windows-x86_64.zip$' "$STATE/events")
 run v1.2.0-rc.10
 [[ $(jq -r '.tag' "$STATE/store/latest/release.json") == v1.2.0-rc.10 ]]
-[[ $(grep -c '^put:fixture/latest/gsmanager-windows-x86_64.zip$' "$STATE/events") == 2 ]]
+[[ $(grep -c '^put:fixture/latest/gsmanager-windows-x86_64.zip$' "$STATE/events") == "$((windows_puts+1))" ]]
 run v1.2.0
 [[ $(jq -r '.tag' "$STATE/store/latest/release.json") == v1.2.0 ]]
 [[ $(jq -r '.commits.tagObject' "$STATE/store/latest/release.json") == "$TAG_OID" ]]
@@ -292,6 +296,8 @@ export CONTEST_PUT=fixture/latest/gsmanager-windows-x86_64.zip
 STATE=$tmp/race expect_failure '条件写发生冲突' run v2.0.0
 [[ ! -e $tmp/race/store/latest/release.json && ! -e $tmp/race/gh-events ]]
 [[ $(<"$tmp/race/store/${CONTEST_PUT#fixture/}") == 'concurrent writer' ]]
+expect_failure '条件写发生冲突' run v1.10.0
+[[ $(<"$STATE/store/${CONTEST_PUT#fixture/}") == 'concurrent writer' ]]
 unset CONTEST_PUT
 
 fixture v2.0.1
